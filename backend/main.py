@@ -4,11 +4,14 @@ import asyncio
 import csv
 import io
 import json
+import os
 import time
 import uuid
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Set
 
+import httpx
 from fastapi import Depends, FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response, StreamingResponse
@@ -60,6 +63,20 @@ from wqi import (
     compute_ph_two_point_calibration,
     detect_worst_hotspots,
 )
+
+def _load_local_env() -> None:
+    env_path = Path(__file__).parent / ".env"
+    if not env_path.exists():
+        return
+    for line in env_path.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        k, v = line.split("=", 1)
+        os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
+
+
+_load_local_env()
 
 simulator = BoatSimulator()
 hw_bridge = HardwareBridge()
@@ -1013,10 +1030,40 @@ def compare_surveys(session_a: str, session_b: str) -> Dict[str, Any]:
     }
 
 
+async def _ask_gemini(question: str, context: str, lang: str, api_key: str) -> Optional[str]:
+    if not api_key.strip():
+        return None
+    lang_name = {"en": "English", "te": "Telugu", "hi": "Hindi"}.get(lang, "English")
+    system_prompt = (
+        f"You are AquaScout AI, a marine robotics and water-quality assistant. "
+        f"Answer concisely in {lang_name} using ONLY the provided live telemetry/context. "
+        f"Never invent sensor readings.\n\nContext:\n{context}"
+    )
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key={api_key.strip()}"
+    payload = {
+        "contents": [{"parts": [{"text": f"{system_prompt}\n\nUser: {question}"}]}],
+        "generationConfig": {"temperature": 0.3, "maxOutputTokens": 220},
+    }
+    try:
+        async with httpx.AsyncClient(timeout=8.0) as client:
+            resp = await client.post(url, json=payload)
+            if resp.status_code != 200:
+                return None
+            data = resp.json()
+            parts = data.get("candidates", [{}])[0].get("content", {}).get("parts", [])
+            if parts and "text" in parts[0]:
+                return str(parts[0]["text"]).strip()
+    except Exception:
+        return None
+    return None
+
+
 # ---------------- VOICE ASSISTANT & CHATBOT ----------------
 @app.post("/api/assistant/chat", response_model=AssistantChatResponse)
 async def assistant_chat(
-    req: AssistantChatRequest, user: UserPublic = Depends(auth.require_user)
+    request: Request,
+    req: AssistantChatRequest,
+    user: UserPublic = Depends(auth.require_user),
 ) -> AssistantChatResponse:
     text = req.message.strip().lower()
     lang = req.lang if req.lang in ("en", "te", "hi") else "en"
@@ -1118,6 +1165,21 @@ async def assistant_chat(
             "hi": f"AquaScout {pond.name} में {tel.boat_status.value} स्थिति में है। बैटरी {tel.battery_percent}%, गति {tel.speed_mps} m/s, GPS {pos}।",
         }
         return AssistantChatResponse(reply=replies[lang])
+
+    # 8. Gemini AI conversational response (uses phone-supplied X-Gemini-Api-Key or server .env GEMINI_API_KEY)
+    gemini_key = request.headers.get("X-Gemini-Api-Key", "").strip() or os.environ.get("GEMINI_API_KEY", "").strip()
+    if gemini_key:
+        unresolved_count = len(db.list_alerts(resolved=False, limit=50))
+        ctx = (
+            f"Pond: {pond.name} | Mode: {tel.mode.value} | Boat Status: {tel.boat_status.value} | "
+            f"Battery: {tel.battery_percent}% | Speed: {tel.speed_mps} m/s | "
+            f"GPS: {tel.latitude}, {tel.longitude} | Sensors Connected: {tel.sensors_connected} | "
+            f"Temp: {tel.temperature} C | Turbidity: {tel.turbidity} NTU | TDS: {tel.tds} ppm | "
+            f"pH: {tel.ph} | WQI: {tel.wqi_score} ({tel.wqi_class}) | Unresolved Alerts: {unresolved_count}"
+        )
+        ai_reply = await _ask_gemini(req.message, ctx, lang, gemini_key)
+        if ai_reply:
+            return AssistantChatResponse(reply=ai_reply)
 
     # Default Help
     replies = {

@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { Settings, Save, CheckCircle, Cpu, Sliders, ShieldAlert, Server, Users, HelpCircle, BatteryWarning } from "lucide-react";
-import { api, getBackendBaseUrl, setBackendBaseUrl } from "../api";
+import { api, getBackendBaseUrl, getGeminiApiKey, setBackendBaseUrl, setGeminiApiKey } from "../api";
 import { useI18n } from "../i18n";
 import type { AppSettings, AuditLogEntry, TelemetryPayload, UserPublic, UserRole } from "../types";
 
@@ -24,6 +24,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const { t } = useI18n();
   const [draft, setDraft] = useState<AppSettings>(settings);
   const [backendUrl, setBackendUrl] = useState<string>(() => getBackendBaseUrl());
+  const [geminiKey, setGeminiKeyState] = useState<string>(() => getGeminiApiKey());
   const [connTest, setConnTest] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [saveErr, setSaveErr] = useState<string | null>(null);
@@ -48,6 +49,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const handleSave = async () => {
     setSaveErr(null);
     setBackendBaseUrl(backendUrl);
+    setGeminiApiKey(geminiKey);
     try {
       await onSaveSettings(draft);
       setSaved(true);
@@ -167,6 +169,22 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               {connTest && (
                 <div className="mt-1 text-[11px] font-medium text-sky-700">{connTest}</div>
               )}
+            </div>
+
+            <div>
+              <label className="mb-1 block text-slate-600">
+                Gemini AI API Key (Saved Locally on Phone/Browser)
+              </label>
+              <input
+                type="password"
+                placeholder="Enter Gemini API key for Voice Assistant..."
+                value={geminiKey}
+                onChange={(e) => {
+                  setGeminiKeyState(e.target.value);
+                  setGeminiApiKey(e.target.value);
+                }}
+                className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono text-slate-900"
+              />
             </div>
 
             <div>

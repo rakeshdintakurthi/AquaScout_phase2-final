@@ -20,6 +20,17 @@ import type {
 
 const BACKEND_URL_KEY = "aquascout_backend_url";
 const AUTH_TOKEN_KEY = "aquascout_auth_token";
+const GEMINI_KEY_STORAGE = "aquascout_gemini_api_key";
+
+export function getGeminiApiKey(): string {
+  return localStorage.getItem(GEMINI_KEY_STORAGE) || "";
+}
+
+export function setGeminiApiKey(key: string): void {
+  const cleaned = key.trim();
+  if (!cleaned) localStorage.removeItem(GEMINI_KEY_STORAGE);
+  else localStorage.setItem(GEMINI_KEY_STORAGE, cleaned);
+}
 
 export function getAuthToken(): string | null {
   return localStorage.getItem(AUTH_TOKEN_KEY);
@@ -212,16 +223,19 @@ export const api = {
     req<SurveyComparison>(
       `/api/reports/compare?session_a=${encodeURIComponent(sessionA)}&session_b=${encodeURIComponent(sessionB)}`
     ),
-  assistantChat: (message: string, lang: string) =>
-    req<{
+  assistantChat: (message: string, lang: string) => {
+    const geminiKey = getGeminiApiKey();
+    return req<{
       reply: string;
       action_taken?: string | null;
       refresh_readings: boolean;
       refresh_alerts: boolean;
     }>("/api/assistant/chat", {
       method: "POST",
+      headers: geminiKey ? { "X-Gemini-Api-Key": geminiKey } : undefined,
       body: JSON.stringify({ message, lang }),
-    }),
+    });
+  },
 
   // Settings
   getSettings: () => req<AppSettings>("/api/settings"),
