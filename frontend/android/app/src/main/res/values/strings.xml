@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">AquaScout</string>
+    <string name="title_activity_main">AquaScout</string>
+    <string name="package_name">com.aquascout.marine</string>
+    <string name="custom_url_scheme">com.aquascout.marine</string>
+</resources>
