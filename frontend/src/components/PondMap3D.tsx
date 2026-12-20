@@ -37,6 +37,8 @@ import { JoystickControl } from "./JoystickControl";
 import { useBoat } from "../BoatContext";
 import {
   computeDisturbanceScore,
+  computeWqiScore,
+  getWorst20PercentIds,
   DISTURBANCE_COLORS,
   type DisturbanceSeverity,
 } from "../disturbance";
@@ -264,9 +266,14 @@ export const PondMap3D: React.FC<PondMap3DProps> = ({
 
   const filteredReadings = useMemo(() => scoredReadings.map((s) => s.reading), [scoredReadings]);
 
+  const worst20Ids = useMemo(
+    () => getWorst20PercentIds(scoredReadings.map((s) => s.reading)),
+    [scoredReadings]
+  );
+
   const topHotspot = useMemo(() => {
     if (scoredReadings.length === 0) return null;
-    return [...scoredReadings].sort((a, b) => b.disturbance.score - a.disturbance.score)[0];
+    return [...scoredReadings].sort((a, b) => computeWqiScore(b.reading) - computeWqiScore(a.reading))[0];
   }, [scoredReadings]);
 
   const routeDistanceM = useMemo(() => {
@@ -447,12 +454,12 @@ export const PondMap3D: React.FC<PondMap3DProps> = ({
       (map.getSource("mission-route") as maplibregl.GeoJSONSource).setData(routeData);
     }
 
-    // 4. 5-Tier Water-Quality Disturbance Heatmap (Green -> Yellow -> Orange -> Red -> Dark Red)
+    // 4. WQI-Based Pollution Heatmap (Green -> Yellow -> Orange -> Red -> Dark Red)
     const heatFeatures: GeoJSON.Feature[] = showHeatmap
-      ? scoredReadings.map(({ reading: r, disturbance }) => ({
+      ? scoredReadings.map(({ reading: r }) => ({
           type: "Feature",
           properties: {
-            weight: Math.max(0.15, disturbance.score / 100),
+            weight: Math.max(0.15, Math.min(1.0, computeWqiScore(r) / 100)),
           },
           geometry: { type: "Point", coordinates: [r.longitude, r.latitude] },
         }))
@@ -1731,10 +1738,15 @@ export const PondMap3D: React.FC<PondMap3DProps> = ({
                 className="rounded px-1.5 py-0.5 font-mono text-[10px] text-white"
                 style={{ backgroundColor: topHotspot.disturbance.color }}
               >
-                Peak: {topHotspot.disturbance.score}/100
+                Worst 20%: {worst20Ids.size} • Peak WQI {computeWqiScore(topHotspot.reading).toFixed(1)}
               </span>
             )}
           </div>
+          {showHeatmap && scoredReadings.length < 10 && (
+            <div className="rounded bg-amber-50 px-2 py-1 text-[10px] font-medium text-amber-800 ring-1 ring-amber-200">
+              {scoredReadings.length}/10 samples (≥10 recommended for full WQI heatmap)
+            </div>
+          )}
           <div className="grid grid-cols-3 gap-1.5">
             <select
               value={severityFilter}

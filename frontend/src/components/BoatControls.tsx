@@ -283,9 +283,9 @@ export const BoatControls: React.FC<BoatControlsProps> = ({
           <div className="flex items-center justify-between border-b border-slate-200 pb-2">
             <div>
               <h2 className="text-sm font-bold tracking-wide text-slate-900">
-                {t.boatStationTitle}
+                {t("boatStationTitle")}
               </h2>
-              <p className="text-[11px] text-slate-500">{t.boatStationHint}</p>
+              <p className="text-[11px] text-slate-500">{t("boatStationHint")}</p>
             </div>
             <button
               onClick={handleCollectSample}
@@ -293,7 +293,7 @@ export const BoatControls: React.FC<BoatControlsProps> = ({
               title="Collect water-quality reading at boat location"
             >
               <FlaskConical className="h-3.5 w-3.5" />
-              {t.sampleBtn}
+              {t("sampleBtn")}
             </button>
           </div>
 
@@ -303,8 +303,8 @@ export const BoatControls: React.FC<BoatControlsProps> = ({
             speedMps={boatState.speed}
             portMotor={boatState.portMotorSpeed}
             starboardMotor={boatState.starboardMotorSpeed}
-            title={t.vesselTwinTitle}
-            hint={t.vesselTwinHint}
+            title={t("vesselTwinTitle")}
+            hint={t("vesselTwinHint")}
           />
 
           {/* Controller Mode Switcher (D-Pad vs Gamepad) + Boost Badge */}
@@ -472,7 +472,7 @@ export const BoatControls: React.FC<BoatControlsProps> = ({
             <div className="flex items-center justify-between text-xs">
               <span className="flex items-center gap-1.5 font-medium text-slate-700">
                 <Gauge className="h-3.5 w-3.5 text-sky-600" />
-                {t.throttle}
+                {t("throttle")}
               </span>
               <span className="font-mono font-bold text-sky-700">{boatState.throttle}%</span>
             </div>
@@ -518,7 +518,7 @@ export const BoatControls: React.FC<BoatControlsProps> = ({
           {/* Motor Speeds + Unified Telemetry */}
           <div className="grid grid-cols-2 gap-2">
             <div className="recessed-3d rounded-xl p-2.5">
-              <div className="text-[10px] text-slate-500">{t.portMotor}</div>
+              <div className="text-[10px] text-slate-500">{t("portMotor")}</div>
               <div className="font-mono text-sm font-bold text-slate-900">
                 {boatState.portMotorSpeed}%
               </div>
@@ -532,7 +532,7 @@ export const BoatControls: React.FC<BoatControlsProps> = ({
               </div>
             </div>
             <div className="recessed-3d rounded-xl p-2.5">
-              <div className="text-[10px] text-slate-500">{t.starboardMotor}</div>
+              <div className="text-[10px] text-slate-500">{t("starboardMotor")}</div>
               <div className="font-mono text-sm font-bold text-slate-900">
                 {boatState.starboardMotorSpeed}%
               </div>
@@ -551,20 +551,20 @@ export const BoatControls: React.FC<BoatControlsProps> = ({
             <div className="recessed-3d rounded-xl p-2">
               <div className="flex items-center justify-center gap-1 text-[10px] text-slate-500">
                 <Compass className="h-3 w-3 text-sky-600" />
-                {t.heading}
+                {t("heading")}
               </div>
               <div className="font-mono font-bold text-slate-900">
                 {boatState.headingAvailable ? `${boatState.heading.toFixed(0)}°` : "N/A"}
               </div>
             </div>
             <div className="recessed-3d rounded-xl p-2">
-              <div className="text-[10px] text-slate-500">{t.speed}</div>
+              <div className="text-[10px] text-slate-500">{t("speed")}</div>
               <div className="font-mono font-bold text-emerald-700">
                 {boatState.speed.toFixed(2)} m/s
               </div>
             </div>
             <div className="recessed-3d rounded-xl p-2">
-              <div className="text-[10px] text-slate-500">{t.travelled}</div>
+              <div className="text-[10px] text-slate-500">{t("travelled")}</div>
               <div className="font-mono font-bold text-sky-700">
                 {boatState.travelledDistance.toFixed(1)} m
               </div>
@@ -587,7 +587,7 @@ export const BoatControls: React.FC<BoatControlsProps> = ({
           <div className="recessed-3d space-y-2 rounded-xl p-3">
             <div className="flex items-center justify-between text-xs">
               <span className="font-semibold text-slate-800">
-                {t.autonomous} ({missionWpList.length} WP)
+                {t("autonomous")} ({missionWpList.length} WP)
               </span>
               <span className="font-mono text-emerald-700">
                 {telemetry?.mission_progress_pct?.toFixed(0) ?? 0}% •{" "}
@@ -609,7 +609,7 @@ export const BoatControls: React.FC<BoatControlsProps> = ({
                 className="btn-3d flex flex-1 items-center justify-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-[11px] font-bold text-white disabled:opacity-40"
               >
                 <Play className="h-3.5 w-3.5" />
-                {t.start}
+                {t("start")}
               </button>
               <button
                 onClick={() =>
@@ -652,7 +652,7 @@ export const BoatControls: React.FC<BoatControlsProps> = ({
               className="btn-3d flex w-full items-center justify-center gap-2 rounded-xl bg-amber-500 py-2.5 text-xs font-extrabold text-white hover:bg-amber-600"
             >
               <ShieldCheck className="h-4 w-4" />
-              {t.resetEstop}
+              {t("resetEstop")}
             </button>
           ) : (
             <button
@@ -660,7 +660,7 @@ export const BoatControls: React.FC<BoatControlsProps> = ({
               className="btn-3d flex w-full items-center justify-center gap-2 rounded-xl bg-red-600 py-2.5 text-xs font-extrabold tracking-wider text-white hover:bg-red-700"
             >
               <OctagonAlert className="h-4 w-4" />
-              {t.estop}
+              {t("estop")}
             </button>
           )}
         </div>

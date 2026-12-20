@@ -71,3 +71,19 @@ export function computeDisturbanceScore(
 
   return { score, severity, color: DISTURBANCE_COLORS[severity] };
 }
+
+export function computeWqiScore(r: Reading): number {
+  if (typeof r.wqi_score === "number") return r.wqi_score;
+  const qPh = Math.min(250, (100 * Math.abs((r.ph ?? 7.0) - 7.0)) / 1.5);
+  const qTurb = Math.min(250, (100 * Math.max(0, r.turbidity)) / 10.0);
+  const qTds = Math.min(250, (100 * Math.max(0, r.tds)) / 500.0);
+  const qTemp = Math.min(250, (100 * Math.abs(r.temperature - 25.0)) / 10.0);
+  return Number((0.28 * qPh + 0.28 * qTurb + 0.24 * qTds + 0.2 * qTemp).toFixed(2));
+}
+
+export function getWorst20PercentIds(readings: Reading[]): Set<string> {
+  if (readings.length === 0) return new Set();
+  const count = Math.max(1, Math.ceil(readings.length * 0.2));
+  const sorted = [...readings].sort((a, b) => computeWqiScore(b) - computeWqiScore(a));
+  return new Set(sorted.slice(0, count).map((r) => r.id));
+}

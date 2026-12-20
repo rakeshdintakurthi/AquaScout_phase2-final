@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { Capacitor } from "@capacitor/core";
 import { Network } from "@capacitor/network";
@@ -15,11 +15,19 @@ import {
   FileBarChart2,
   Settings as SettingsIcon,
   WifiOff,
+  Bell,
+  CheckCircle2,
+  Volume2,
+  X,
 } from "lucide-react";
-import { api } from "./api";
+import { api, getAuthToken, setAuthToken } from "./api";
 import { useI18n } from "./i18n";
 import { useBoat } from "./BoatContext";
+import { getTtsEnabled, playAlertTone, setTtsEnabled, speakAnnouncement } from "./voice";
 import { TopBar } from "./components/TopBar";
+import { LoginModal } from "./components/LoginModal";
+import { OnboardingTour } from "./components/OnboardingTour";
+import { VoiceChatbot } from "./components/VoiceChatbot";
 import { Overview } from "./components/Overview";
 import { PondMap3D } from "./components/PondMap3D";
 import { BoatControls } from "./components/BoatControls";
@@ -29,15 +37,15 @@ import { DataHistory } from "./components/DataHistory";
 import { Reports } from "./components/Reports";
 import { SettingsView } from "./components/SettingsView";
 import type {
+  AlertItem,
   AppSettings,
   Mission,
   NavTab,
   OperatingMode,
   Pond,
   Reading,
-  SensorPoint,
   Session,
-  TelemetryPayload,
+  UserPublic,
   Waypoint,
 } from "./types";
 
@@ -67,7 +75,7 @@ const DEFAULT_SETTINGS: AppSettings = {
 };
 
 export function App() {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const {
     telemetry,
     wsConnected,
@@ -79,6 +87,16 @@ export function App() {
     reconnectWs,
   } = useBoat();
   const [activeTab, setActiveTab] = useState<NavTab>("overview");
+  const [currentUser, setCurrentUser] = useState<UserPublic | null>(null);
+  const [authChecked, setAuthChecked] = useState(false);
+  const [ttsEnabled, setTtsState] = useState<boolean>(() => getTtsEnabled());
+  const [alerts, setAlerts] = useState<AlertItem[]>([]);
+  const [alertsOpen, setAlertsOpen] = useState(false);
+  const [alertFilter, setAlertFilter] = useState<"ALL" | "CRITICAL" | "WARNING">("ALL");
+  const seenAlertIdsRef = useRef<Set<string> | null>(null);
+  const [onboardingOpen, setOnboardingOpen] = useState<boolean>(
+    () => localStorage.getItem("aquascout_onboarded") !== "1"
+  );
 
   const [networkOnline, setNetworkOnline] = useState(true);
   const [ponds, setPonds] = useState<Pond[]>([]);
@@ -87,6 +105,36 @@ export function App() {
   const [readings, setReadings] = useState<Reading[]>([]);
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   const [waypoints, setWaypoints] = useState<Waypoint[]>([]);
+
+  const refreshAlerts = useCallback(async () => {
+    try {
+      const list = await api.listAlerts();
+      if (seenAlertIdsRef.current === null) {
+        seenAlertIdsRef.current = new Set(list.map((a) => a.id));
+      } else {
+        const newestUnresolved = list.find(
+          (a) => !a.resolved && !seenAlertIdsRef.current!.has(a.id)
+        );
+        list.forEach((a) => seenAlertIdsRef.current!.add(a.id));
+        if (newestUnresolved) {
+          playAlertTone(newestUnresolved.severity, ttsEnabled);
+          const msg = newestUnresolved.messages?.[lang] || newestUnresolved.description;
+          speakAnnouncement(msg, lang, ttsEnabled);
+        }
+      }
+      setAlerts(list);
+    } catch {
+      // ignore if offline
+    }
+  }, [lang, ttsEnabled]);
+
+  useEffect(() => {
+    if (!currentUser) return;
+    const timer = window.setInterval(() => {
+      refreshAlerts();
+    }, 5000);
+    return () => window.clearInterval(timer);
+  }, [currentUser, refreshAlerts]);
 
   const refreshPonds = useCallback(async () => {
     const data = await api.listPonds();
@@ -106,24 +154,37 @@ export function App() {
   const refreshReadings = useCallback(async () => {
     const data = await api.listReadings({ limit: 500 });
     setReadings(data);
-  }, []);
+    refreshAlerts();
+  }, [refreshAlerts]);
 
   const refreshAll = useCallback(async () => {
-    const [p, s, r, st] = await Promise.all([
+    const [p, s, r, st, al] = await Promise.all([
       api.listPonds(),
       api.listSessions(),
       api.listReadings({ limit: 500 }),
       api.getSettings(),
+      api.listAlerts().catch(() => [] as AlertItem[]),
     ]);
     setPonds(p);
     setSessions(s);
     setReadings(r);
     setSettings(st);
+    setAlerts(al);
     const m = await api.listMissions(st.active_pond_id);
     setMissions(m);
   }, []);
 
   useEffect(() => {
+    const tok = getAuthToken();
+    if (!tok) {
+      setAuthChecked(true);
+    } else {
+      api
+        .me()
+        .then((u) => setCurrentUser(u))
+        .catch(() => setAuthToken(null))
+        .finally(() => setAuthChecked(true));
+    }
     refreshAll().catch(console.error);
   }, [refreshAll]);
 
@@ -184,22 +245,183 @@ export function App() {
     setActiveTab("controls");
   };
 
-  const alertCount = readings.filter(
-    (r) => r.status === "WARNING" || r.status === "CRITICAL"
-  ).length;
+  const handleToggleTts = () => {
+    const next = !ttsEnabled;
+    setTtsState(next);
+    setTtsEnabled(next);
+    if (next) {
+      speakAnnouncement(t("voiceAlertsLabel"), lang, true);
+    }
+  };
+
+  const handleLogout = () => {
+    setAuthToken(null);
+    setCurrentUser(null);
+  };
+
+  const unresolvedAlerts = alerts.filter((a) => !a.resolved);
+  const alertCount = unresolvedAlerts.length;
 
   return (
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-slate-50 text-slate-900">
+      {authChecked && !currentUser && (
+        <LoginModal
+          onSuccess={(u) => {
+            setCurrentUser(u);
+            refreshAll().catch(() => {});
+          }}
+        />
+      )}
+
+      <OnboardingTour
+        open={onboardingOpen && !!currentUser}
+        onClose={() => {
+          localStorage.setItem("aquascout_onboarded", "1");
+          setOnboardingOpen(false);
+        }}
+      />
+
       <TopBar
         activeTab={activeTab}
         onSelectTab={setActiveTab}
         telemetry={telemetry}
         wsConnected={wsConnected}
         alertCount={alertCount}
-        onEmergencyStop={() => triggerEmergencyStop().catch(console.error)}
+        currentUser={currentUser}
+        ttsEnabled={ttsEnabled}
+        onToggleTts={handleToggleTts}
+        onOpenAlerts={() => {
+          refreshAlerts();
+          setAlertsOpen(true);
+        }}
+        onReplayOnboarding={() => setOnboardingOpen(true)}
+        onLogout={handleLogout}
+        onEmergencyStop={() => {
+          speakAnnouncement(t("estop"), lang, ttsEnabled);
+          triggerEmergencyStop().catch(console.error);
+        }}
         onClearEstop={() => clearEmergencyStop().catch(console.error)}
         onToggleMode={handleToggleMode}
       />
+
+      {alertsOpen && (
+        <div className="fixed inset-0 z-50 flex justify-end bg-slate-900/40 backdrop-blur-xs">
+          <div className="flex h-full w-full max-w-md flex-col bg-white shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3">
+              <div className="flex items-center gap-2">
+                <Bell className="h-4 w-4 text-amber-600" />
+                <h2 className="text-sm font-bold text-slate-900">{t("alertsTitle")} ({alerts.length})</h2>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <button
+                  onClick={() => {
+                    const top = alerts.find((a) => !a.resolved) || alerts[0];
+                    const sev = top?.severity || "WARNING";
+                    playAlertTone(sev, true);
+                    if (top) {
+                      speakAnnouncement(top.messages?.[lang] || top.description, lang, true);
+                    }
+                  }}
+                  className="flex items-center gap-1 rounded-lg bg-amber-50 px-2.5 py-1 text-[11px] font-semibold text-amber-800 ring-1 ring-amber-200 hover:bg-amber-100"
+                  title="Test alert sound & voice"
+                >
+                  <Volume2 className="h-3.5 w-3.5" />
+                  Sound
+                </button>
+                <button
+                  onClick={() => setAlertsOpen(false)}
+                  className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+            <div className="flex gap-1.5 border-b border-slate-100 px-4 py-2 text-xs">
+              {(["ALL", "CRITICAL", "WARNING"] as const).map((f) => (
+                <button
+                  key={f}
+                  onClick={() => setAlertFilter(f)}
+                  className={`rounded-md px-2.5 py-1 font-semibold ${
+                    alertFilter === f ? "bg-sky-600 text-white" : "bg-slate-100 text-slate-600"
+                  }`}
+                >
+                  {f}
+                </button>
+              ))}
+            </div>
+            <div className="flex-1 space-y-2 overflow-y-auto p-4">
+              {alerts
+                .filter((a) => alertFilter === "ALL" || a.severity === alertFilter)
+                .map((a) => {
+                  const localized = a.messages?.[lang] || a.description;
+                  return (
+                    <div
+                      key={a.id}
+                      className={`rounded-xl border p-3 text-xs ${
+                        a.severity === "CRITICAL"
+                          ? "border-red-200 bg-red-50/70"
+                          : "border-amber-200 bg-amber-50/70"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between font-bold">
+                        <span className={a.severity === "CRITICAL" ? "text-red-700" : "text-amber-700"}>
+                          {a.severity} • {a.alert_type}
+                        </span>
+                        <span className="font-mono text-[10px] text-slate-500">{a.id}</span>
+                      </div>
+                      <p className="mt-1 text-slate-800">{localized}</p>
+                      <div className="mt-1.5 flex items-center justify-between text-[10px] text-slate-500">
+                        <span>{new Date(a.timestamp).toLocaleString()}</span>
+                        {a.sample_id && <span className="font-mono">{a.sample_id}</span>}
+                      </div>
+                      <div className="mt-2 flex gap-2">
+                        <button
+                          onClick={() => {
+                            playAlertTone(a.severity, true);
+                            speakAnnouncement(localized, lang, true);
+                          }}
+                          className="inline-flex items-center gap-1 rounded bg-white px-2 py-1 text-[11px] font-semibold text-sky-700 ring-1 ring-sky-200 hover:bg-sky-50"
+                          title="Play alert sound & voice"
+                        >
+                          <Volume2 className="h-3 w-3" />
+                        </button>
+                        {!a.acknowledged && (
+                          <button
+                            onClick={async () => {
+                              await api.acknowledgeAlert(a.id);
+                              refreshAlerts();
+                            }}
+                            className="rounded bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 ring-1 ring-slate-200 hover:bg-slate-50"
+                          >
+                            {t("acknowledgeBtn")}
+                          </button>
+                        )}
+                        {!a.resolved ? (
+                          <button
+                            onClick={async () => {
+                              await api.resolveAlert(a.id);
+                              refreshAlerts();
+                            }}
+                            className="rounded bg-emerald-600 px-2 py-1 text-[11px] font-semibold text-white hover:bg-emerald-700"
+                          >
+                            {t("resolveBtn")}
+                          </button>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700">
+                            <CheckCircle2 className="h-3 w-3" /> Resolved
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              {alerts.length === 0 && (
+                <div className="py-10 text-center text-xs text-slate-400">{t("noActiveAlerts")}</div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       {!networkOnline && (
         <div className="flex items-center justify-center gap-2 border-b border-red-200 bg-red-50 px-3 py-1.5 text-xs font-medium text-red-700">
@@ -307,7 +529,10 @@ export function App() {
                 <SettingsView
                   settings={settings}
                   telemetry={telemetry}
+                  currentUser={currentUser}
                   onSaveSettings={handleSaveSettings}
+                  onReplayOnboarding={() => setOnboardingOpen(true)}
+                  onRefreshAll={refreshAll}
                 />
               )}
           </motion.div>
@@ -318,14 +543,14 @@ export function App() {
       <nav className="flex shrink-0 items-center justify-around overflow-x-auto border-t border-slate-200 bg-white px-1 py-1 md:hidden">
         {(
           [
-            { id: "overview", label: t.navOverview, icon: LayoutDashboard },
-            { id: "map", label: t.navMap, icon: Globe },
-            { id: "controls", label: t.navControls, icon: Gamepad2 },
-            { id: "water-quality", label: t.navQuality, icon: Droplets },
-            { id: "testing", label: t.navTesting, icon: FlaskConical },
-            { id: "history", label: t.navHistory, icon: History },
-            { id: "reports", label: t.navReports, icon: FileBarChart2 },
-            { id: "settings", label: t.navSettings, icon: SettingsIcon },
+            { id: "overview", label: t("navOverview"), icon: LayoutDashboard },
+            { id: "map", label: t("navMap"), icon: Globe },
+            { id: "controls", label: t("navControls"), icon: Gamepad2 },
+            { id: "water-quality", label: t("navQuality"), icon: Droplets },
+            { id: "testing", label: t("navTesting"), icon: FlaskConical },
+            { id: "history", label: t("navHistory"), icon: History },
+            { id: "reports", label: t("navReports"), icon: FileBarChart2 },
+            { id: "settings", label: t("navSettings"), icon: SettingsIcon },
           ] as { id: NavTab; label: string; icon: React.ComponentType<{ className?: string }> }[]
         ).map((item) => {
           const Icon = item.icon;
@@ -344,6 +569,15 @@ export function App() {
           );
         })}
       </nav>
+
+      {currentUser && (
+        <VoiceChatbot
+          telemetry={telemetry}
+          ttsEnabled={ttsEnabled}
+          onRefreshReadings={refreshReadings}
+          onRefreshAlerts={refreshAlerts}
+        />
+      )}
     </div>
   );
 }

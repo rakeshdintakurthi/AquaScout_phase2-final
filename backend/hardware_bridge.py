@@ -48,6 +48,9 @@ class HardwareBridge:
         self.turbidity: Optional[float] = None
         self.turbidity_calibrated: bool = False
         self.tds: Optional[float] = None
+        self.ph_installed: bool = False
+        self.ph: Optional[float] = None
+        self.conductivity_us_cm: Optional[float] = None
 
         # Safety
         self.emergency_stop_active: bool = False
@@ -132,6 +135,11 @@ class HardwareBridge:
         )
         self.turbidity_calibrated = bool(sensors.get("turbidity_calibrated", False))
         self.tds = float(sensors["tds"]) if sensors.get("tds") is not None else None
+        self.ph_installed = bool(sensors.get("ph_installed", False))
+        self.ph = float(sensors["ph"]) if (self.ph_installed and sensors.get("ph") is not None) else None
+        self.conductivity_us_cm = (
+            round(self.tds / 0.65, 1) if self.tds is not None else None
+        )
 
         if data.get("emergency_stop_active") is not None:
             self.emergency_stop_active = bool(data["emergency_stop_active"])

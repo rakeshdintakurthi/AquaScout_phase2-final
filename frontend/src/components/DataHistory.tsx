@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { Download, Search, Trash2, History, Filter } from "lucide-react";
 import { api } from "../api";
+import { useI18n } from "../i18n";
 import type { Pond, Reading, Session } from "../types";
 
 interface DataHistoryProps {
@@ -18,6 +19,7 @@ export const DataHistory: React.FC<DataHistoryProps> = ({
   onRefreshSessions,
   onRefreshReadings,
 }) => {
+  const { t } = useI18n();
   const [selectedSessionId, setSelectedSessionId] = useState<string>("ALL");
   const [statusFilter, setStatusFilter] = useState<string>("ALL");
   const [searchTerm, setSearchTerm] = useState<string>("");
@@ -50,7 +52,7 @@ export const DataHistory: React.FC<DataHistoryProps> = ({
         <div className="mb-3 flex items-center justify-between">
           <h2 className="flex items-center gap-2 text-base font-semibold text-slate-900">
             <History className="h-5 w-5 text-sky-600" />
-            Recorded Testing Sessions ({sessions.length})
+            {t("historyTitle")} ({sessions.length})
           </h2>
         </div>
         <div className="overflow-x-auto">
@@ -133,7 +135,7 @@ export const DataHistory: React.FC<DataHistoryProps> = ({
       <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
           <h3 className="text-sm font-semibold text-slate-900">
-            Water-Quality Sample Records ({filteredReadings.length})
+            {t("sampleRecordsTitle")} ({filteredReadings.length})
           </h3>
           <div className="flex flex-wrap items-center gap-2">
             <div className="relative">
@@ -186,6 +188,8 @@ export const DataHistory: React.FC<DataHistoryProps> = ({
                 <th className="py-2 pr-3">Temp</th>
                 <th className="py-2 pr-3">Turbidity</th>
                 <th className="py-2 pr-3">TDS</th>
+                <th className="py-2 pr-3">pH</th>
+                <th className="py-2 pr-3">WQI</th>
                 <th className="py-2 pr-3">Status</th>
                 <th className="py-2">Timestamp</th>
               </tr>
@@ -208,6 +212,8 @@ export const DataHistory: React.FC<DataHistoryProps> = ({
                   <td className="py-2 pr-3 font-mono">{r.temperature.toFixed(1)} °C</td>
                   <td className="py-2 pr-3 font-mono">{r.turbidity.toFixed(1)} NTU</td>
                   <td className="py-2 pr-3 font-mono">{r.tds.toFixed(0)} ppm</td>
+                  <td className="py-2 pr-3 font-mono">{(r.ph ?? 7.2).toFixed(2)}</td>
+                  <td className="py-2 pr-3 font-mono font-semibold">{(r.wqi_score ?? 25).toFixed(1)}</td>
                   <td className="py-2 pr-3">
                     <span
                       className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${

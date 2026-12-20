@@ -3,11 +3,13 @@ import {
   Thermometer,
   Waves,
   Droplets,
+  FlaskConical,
   AlertTriangle,
   CheckCircle2,
   Wifi,
   WifiOff,
   Clock,
+  Activity,
 } from "lucide-react";
 import {
   ResponsiveContainer,
@@ -18,6 +20,7 @@ import {
   Tooltip,
   CartesianGrid,
 } from "recharts";
+import { useI18n } from "../i18n";
 import type { Reading, SensorPoint, TelemetryPayload, ThresholdSettings } from "../types";
 
 interface WaterQualityProps {
@@ -54,6 +57,7 @@ export const WaterQuality: React.FC<WaterQualityProps> = ({
   readings,
   thresholds,
 }) => {
+  const { t } = useI18n();
   const [timeRange, setTimeRange] = useState<TimeRange>("15m");
   const [customStart, setCustomStart] = useState("");
   const [customEnd, setCustomEnd] = useState("");
@@ -63,6 +67,9 @@ export const WaterQuality: React.FC<WaterQualityProps> = ({
   const temp = telemetry?.temperature ?? null;
   const turb = telemetry?.turbidity ?? null;
   const tds = telemetry?.tds ?? null;
+  const ph = telemetry?.ph ?? null;
+  const wqiScore = telemetry?.wqi_score ?? null;
+  const wqiClass = telemetry?.wqi_class ?? null;
 
   const chartData = useMemo(() => {
     if (timeRange === "15m") return sensorHistory;
@@ -92,6 +99,7 @@ export const WaterQuality: React.FC<WaterQualityProps> = ({
         temperature: r.temperature,
         turbidity: r.turbidity,
         tds: r.tds,
+        ph: r.ph ?? 7.2,
       }));
     return filtered.length > 0 ? filtered : sensorHistory;
   }, [timeRange, sensorHistory, readings, customStart, customEnd]);
@@ -108,6 +116,10 @@ export const WaterQuality: React.FC<WaterQualityProps> = ({
     thresholds.turbidity_critical
   );
   const tdsStatus = getMetricStatus(tds, thresholds.tds_warning, thresholds.tds_critical);
+  const phMin = thresholds.ph_min ?? 6.5;
+  const phMax = thresholds.ph_max ?? 8.5;
+  const phStatus: "NORMAL" | "WARNING" | "CRITICAL" | "N/A" =
+    ph === null ? "N/A" : ph < 5.8 || ph > 9.2 ? "CRITICAL" : ph < phMin || ph > phMax ? "WARNING" : "NORMAL";
 
   return (
     <div className="space-y-4">
@@ -119,18 +131,25 @@ export const WaterQuality: React.FC<WaterQualityProps> = ({
             }`}
           >
             {connected ? <Wifi className="h-3.5 w-3.5" /> : <WifiOff className="h-3.5 w-3.5" />}
-            {connected ? "Sensors Online" : "Sensors Disconnected"}
+            {connected ? t("sensorsOnline") : t("sensorsDisconnected")}
           </div>
 
           {isSimulated ? (
             <div className="flex items-center gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-800">
               <AlertTriangle className="h-3.5 w-3.5" />
-              SIMULATED TELEMETRY — Not certified field measurements
+              {t("simulatedWarningBanner")}
             </div>
           ) : (
             <div className="flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700">
               <CheckCircle2 className="h-3.5 w-3.5" />
-              Hardware Sensors Active
+              {t("hardwareActiveBanner")}
+            </div>
+          )}
+
+          {wqiScore !== null && (
+            <div className="flex items-center gap-1.5 rounded-lg border border-sky-200 bg-sky-50 px-2.5 py-1 text-xs font-bold text-sky-800">
+              <Activity className="h-3.5 w-3.5" />
+              {t("wqiLabel")}: {wqiScore.toFixed(1)} ({wqiClass})
             </div>
           )}
         </div>
@@ -170,10 +189,10 @@ export const WaterQuality: React.FC<WaterQualityProps> = ({
         </div>
       </div>
 
-      <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
         {[
           {
-            title: "TEMPERATURE",
+            title: t("waterTemp"),
             unit: "°C",
             val: temp,
             status: tempStatus,
@@ -183,7 +202,7 @@ export const WaterQuality: React.FC<WaterQualityProps> = ({
             sub: "Thermal Probe (°C)",
           },
           {
-            title: "TURBIDITY",
+            title: t("turbidity"),
             unit: "NTU",
             val: turb,
             status: turbStatus,
@@ -193,7 +212,7 @@ export const WaterQuality: React.FC<WaterQualityProps> = ({
             sub: telemetry?.turbidity_calibrated ? "Calibrated Optical (NTU)" : "Raw Analog (NTU)",
           },
           {
-            title: "TDS",
+            title: t("tds"),
             unit: "ppm",
             val: tds,
             status: tdsStatus,
@@ -201,6 +220,16 @@ export const WaterQuality: React.FC<WaterQualityProps> = ({
             color: "#059669",
             icon: Droplets,
             sub: "Total Dissolved Solids (ppm)",
+          },
+          {
+            title: t("phLevel"),
+            unit: "pH",
+            val: ph,
+            status: phStatus,
+            key: "ph",
+            color: "#7c3aed",
+            icon: FlaskConical,
+            sub: `CPCB Range ${phMin}-${phMax}`,
           },
         ].map((card) => {
           const Icon = card.icon;

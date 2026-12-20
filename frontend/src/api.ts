@@ -1,17 +1,37 @@
 import { Capacitor } from "@capacitor/core";
 import type {
+  AlertItem,
   AppSettings,
+  AuditLogEntry,
   LatLng,
   Mission,
   MoveDirection,
+  PhCalibrationRecord,
   Pond,
   Reading,
   Session,
+  SurveyComparison,
   TelemetryPayload,
+  TokenResponse,
+  UserPublic,
+  UserRole,
   Waypoint,
 } from "./types";
 
 const BACKEND_URL_KEY = "aquascout_backend_url";
+const AUTH_TOKEN_KEY = "aquascout_auth_token";
+
+export function getAuthToken(): string | null {
+  return localStorage.getItem(AUTH_TOKEN_KEY);
+}
+
+export function setAuthToken(token: string | null): void {
+  if (!token) {
+    localStorage.removeItem(AUTH_TOKEN_KEY);
+  } else {
+    localStorage.setItem(AUTH_TOKEN_KEY, token);
+  }
+}
 
 export function getBackendBaseUrl(): string {
   const saved = localStorage.getItem(BACKEND_URL_KEY);
@@ -44,8 +64,10 @@ export function getTelemetryWsUrl(): string {
 
 async function req<T>(url: string, options?: RequestInit): Promise<T> {
   const fullUrl = url.startsWith("http") ? url : `${getBackendBaseUrl()}${url}`;
+  const token = getAuthToken();
+  const authHeader: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
   const res = await fetch(fullUrl, {
-    headers: { "Content-Type": "application/json", ...(options?.headers || {}) },
+    headers: { "Content-Type": "application/json", ...authHeader, ...(options?.headers || {}) },
     ...options,
   });
   if (!res.ok) {
@@ -127,8 +149,79 @@ export const api = {
     longitude?: number;
   }) => req<Reading>("/api/readings/collect", { method: "POST", body: JSON.stringify(data) }),
 
-  exportSessionCsvUrl: (sessionId: string) =>
-    `${getBackendBaseUrl()}/api/export/session/${sessionId}/csv`,
+  exportSessionCsvUrl: (sessionId: string) => {
+    const token = getAuthToken();
+    const qs = token ? `?token=${encodeURIComponent(token)}` : "";
+    return `${getBackendBaseUrl()}/api/export/session/${sessionId}/csv${qs}`;
+  },
+  exportSessionPdfUrl: (sessionId: string) => {
+    const token = getAuthToken();
+    const qs = token ? `?token=${encodeURIComponent(token)}` : "";
+    return `${getBackendBaseUrl()}/api/export/session/${sessionId}/pdf${qs}`;
+  },
+
+  // Auth & Users (R4)
+  login: (username: string, password: string) =>
+    req<TokenResponse>("/api/auth/login", {
+      method: "POST",
+      body: JSON.stringify({ username, password }),
+    }),
+  me: () => req<UserPublic>("/api/auth/me"),
+  listUsers: () => req<UserPublic[]>("/api/users"),
+  createUser: (data: { username: string; password: string; role: UserRole }) =>
+    req<UserPublic>("/api/users", { method: "POST", body: JSON.stringify(data) }),
+  deleteUser: (id: string) => req<{ deleted: boolean }>(`/api/users/${id}`, { method: "DELETE" }),
+  listAuditLogs: (limit = 200) => req<AuditLogEntry[]>(`/api/audit-logs?limit=${limit}`),
+
+  // WQI, Calibration, Alerts, Batch Sim & Survey Comparison (R2/R3)
+  getWqiMethodology: () => req<Record<string, unknown>>("/api/wqi/methodology"),
+  listPhCalibrations: () => req<PhCalibrationRecord[]>("/api/calibration/ph"),
+  calibratePh: (raw_ph4: number, raw_ph7: number) =>
+    req<PhCalibrationRecord>("/api/calibration/ph", {
+      method: "POST",
+      body: JSON.stringify({ raw_ph4, raw_ph7 }),
+    }),
+  listAlerts: (params?: { severity?: string; resolved?: boolean }) => {
+    const q = new URLSearchParams();
+    if (params?.severity) q.set("severity", params.severity);
+    if (params?.resolved !== undefined) q.set("resolved", String(params.resolved));
+    const qs = q.toString();
+    return req<AlertItem[]>(qs ? `/api/alerts?${qs}` : "/api/alerts");
+  },
+  acknowledgeAlert: (id: string) =>
+    req<AlertItem>(`/api/alerts/${id}/acknowledge`, { method: "POST" }),
+  resolveAlert: (id: string) =>
+    req<AlertItem>(`/api/alerts/${id}/resolve`, { method: "POST" }),
+  generateBatchReadings: (data: {
+    pond_id: string;
+    session_id?: string | null;
+    count: number;
+    seed?: number;
+    pollution_level?: string;
+  }) => req<Reading[]>("/api/readings/batch", { method: "POST", body: JSON.stringify(data) }),
+  setSimulationScenario: (data: {
+    pond_id: string;
+    seed: number;
+    pollution_level: string;
+    battery_percent?: number;
+  }) => req<{ ok: boolean; battery_percent: number }>("/api/simulation/scenario", {
+    method: "POST",
+    body: JSON.stringify(data),
+  }),
+  compareSurveys: (sessionA: string, sessionB: string) =>
+    req<SurveyComparison>(
+      `/api/reports/compare?session_a=${encodeURIComponent(sessionA)}&session_b=${encodeURIComponent(sessionB)}`
+    ),
+  assistantChat: (message: string, lang: string) =>
+    req<{
+      reply: string;
+      action_taken?: string | null;
+      refresh_readings: boolean;
+      refresh_alerts: boolean;
+    }>("/api/assistant/chat", {
+      method: "POST",
+      body: JSON.stringify({ message, lang }),
+    }),
 
   // Settings
   getSettings: () => req<AppSettings>("/api/settings"),

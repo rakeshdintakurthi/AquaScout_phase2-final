@@ -25,6 +25,7 @@ const char* BACKEND_PATH  = "/ws/esp32";
 // Hardware capability flags — set true ONLY when physical modules are wired
 #define HAS_GPS             false
 #define HAS_COMPASS_IMU     false
+#define HAS_PH_SENSOR       false
 #define TURBIDITY_CALIBRATED false
 
 // Failsafe timeout: stop motors if no comms from ground station
@@ -46,6 +47,7 @@ const int PIN_MOTOR_R_IN2 = 14;
 const int PIN_TEMP_ONEWIRE = 4;   // DS18B20
 const int PIN_TURBIDITY    = 34;  // Analog ADC1
 const int PIN_TDS          = 35;  // Analog ADC1
+const int PIN_PH_ADC       = 39;  // Analog pH probe (when HAS_PH_SENSOR == true)
 const int PIN_BATTERY_ADC  = 36;  // Voltage divider (e.g. 100k / 27k for 3S LiPo)
 
 // ===================== GLOBALS =====================
@@ -209,6 +211,11 @@ void sendTelemetry() {
   sensors["turbidity"] = round(readTurbidityNTU() * 100.0f) / 100.0f;
   sensors["turbidity_calibrated"] = TURBIDITY_CALIBRATED;
   sensors["tds"] = round(readTdsPpm(refTemp) * 10.0f) / 10.0f;
+  sensors["ph_installed"] = HAS_PH_SENSOR;
+  if (HAS_PH_SENSOR) {
+    float phV = (analogRead(PIN_PH_ADC) / 4095.0f) * 3.3f;
+    sensors["ph"] = round((7.0f + (1.65f - phV) * 3.5f) * 100.0f) / 100.0f;
+  }
 
   String out;
   serializeJson(doc, out);

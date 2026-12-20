@@ -1,33 +1,60 @@
 import React, { useEffect, useState } from "react";
-import { Settings, Save, CheckCircle, Cpu, Sliders, ShieldAlert, Server } from "lucide-react";
+import { Settings, Save, CheckCircle, Cpu, Sliders, ShieldAlert, Server, Users, HelpCircle, BatteryWarning } from "lucide-react";
 import { api, getBackendBaseUrl, setBackendBaseUrl } from "../api";
-import type { AppSettings, TelemetryPayload } from "../types";
+import { useI18n } from "../i18n";
+import type { AppSettings, AuditLogEntry, TelemetryPayload, UserPublic, UserRole } from "../types";
 
 interface SettingsViewProps {
   settings: AppSettings;
   telemetry: TelemetryPayload | null;
+  currentUser?: UserPublic | null;
   onSaveSettings: (s: AppSettings) => Promise<void>;
+  onReplayOnboarding?: () => void;
+  onRefreshAll?: () => Promise<void>;
 }
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
   settings,
   telemetry,
+  currentUser,
   onSaveSettings,
+  onReplayOnboarding,
+  onRefreshAll,
 }) => {
+  const { t } = useI18n();
   const [draft, setDraft] = useState<AppSettings>(settings);
   const [backendUrl, setBackendUrl] = useState<string>(() => getBackendBaseUrl());
   const [connTest, setConnTest] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
+  const [saveErr, setSaveErr] = useState<string | null>(null);
+  const [users, setUsers] = useState<UserPublic[]>([]);
+  const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
+  const [newUsername, setNewUsername] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [newRole, setNewRole] = useState<UserRole>("OPERATOR");
+  const [simBattery, setSimBattery] = useState<number>(telemetry?.battery_percent ?? 90);
 
   useEffect(() => {
     setDraft(settings);
   }, [settings]);
 
+  useEffect(() => {
+    if (currentUser?.role === "ADMIN") {
+      api.listUsers().then(setUsers).catch(() => {});
+      api.listAuditLogs(100).then(setAuditLogs).catch(() => {});
+    }
+  }, [currentUser]);
+
   const handleSave = async () => {
+    setSaveErr(null);
     setBackendBaseUrl(backendUrl);
-    await onSaveSettings(draft);
-    setSaved(true);
-    setTimeout(() => setSaved(false), 2500);
+    try {
+      await onSaveSettings(draft);
+      setSaved(true);
+      setTimeout(() => setSaved(false), 2500);
+    } catch (err) {
+      setSaveErr(err instanceof Error ? err.message : "Failed to save (Admin required)");
+    }
   };
 
   const handleTestBackend = async () => {
@@ -54,14 +81,31 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         </div>
 
-        <button
-          onClick={handleSave}
-          className="flex items-center gap-1.5 rounded-lg bg-sky-600 px-4 py-2 text-xs font-bold text-white hover:bg-sky-700"
-        >
-          {saved ? <CheckCircle className="h-4 w-4" /> : <Save className="h-4 w-4" />}
-          {saved ? "Saved!" : "Save Settings"}
-        </button>
+        <div className="flex items-center gap-2">
+          {onReplayOnboarding && (
+            <button
+              onClick={onReplayOnboarding}
+              className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              <HelpCircle className="h-4 w-4" />
+              {t("replayOnboarding")}
+            </button>
+          )}
+          <button
+            onClick={handleSave}
+            className="flex items-center gap-1.5 rounded-lg bg-sky-600 px-4 py-2 text-xs font-bold text-white hover:bg-sky-700"
+          >
+            {saved ? <CheckCircle className="h-4 w-4" /> : <Save className="h-4 w-4" />}
+            {saved ? t("savedMsg") : t("saveSettings")}
+          </button>
+        </div>
       </div>
+
+      {saveErr && (
+        <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+          {saveErr}
+        </div>
+      )}
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <div className="space-y-4 rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
@@ -361,6 +405,144 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Simulation Scenario & Low-Battery Auto-RTH Testing */}
+      <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
+        <h3 className="flex items-center gap-2 text-sm font-semibold text-slate-900">
+          <BatteryWarning className="h-4 w-4 text-amber-600" />
+          Environmental Simulation Scenario & Low-Battery Auto-RTH
+        </h3>
+        <div className="mt-3 grid grid-cols-1 gap-3 text-xs md:grid-cols-4">
+          <div>
+            <label className="mb-1 block text-slate-600">Seed (Reproducible)</label>
+            <input
+              type="number"
+              value={draft.sim_seed ?? 42}
+              onChange={(e) => setDraft({ ...draft, sim_seed: Number(e.target.value) })}
+              className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono"
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-slate-600">Pollution Level</label>
+            <select
+              value={draft.pollution_level ?? "moderate"}
+              onChange={(e) => setDraft({ ...draft, pollution_level: e.target.value })}
+              className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2"
+            >
+              <option value="low">Low</option>
+              <option value="moderate">Moderate</option>
+              <option value="high">High (Hotspots)</option>
+            </select>
+          </div>
+          <div>
+            <label className="mb-1 block text-slate-600">Sim Battery Test ({simBattery}%)</label>
+            <input
+              type="range"
+              min={10}
+              max={100}
+              value={simBattery}
+              onChange={(e) => setSimBattery(Number(e.target.value))}
+              className="w-full accent-amber-600"
+            />
+          </div>
+          <div className="flex items-end gap-2">
+            <button
+              onClick={async () => {
+                await api.setSimulationScenario({
+                  pond_id: draft.active_pond_id,
+                  seed: draft.sim_seed ?? 42,
+                  pollution_level: draft.pollution_level ?? "moderate",
+                  battery_percent: simBattery,
+                });
+                onRefreshAll?.();
+              }}
+              className="w-full rounded-lg bg-amber-600 px-3 py-2 font-bold text-white hover:bg-amber-700"
+            >
+              Apply Scenario / Battery
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Admin-Only User Management & Security Audit Logs (R4) */}
+      {currentUser?.role === "ADMIN" && (
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+          <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
+            <h3 className="mb-3 flex items-center gap-2 text-sm font-semibold text-slate-900">
+              <Users className="h-4 w-4 text-sky-600" />
+              {t("userManagementTitle")}
+            </h3>
+            <div className="mb-3 flex flex-wrap gap-2 text-xs">
+              <input
+                type="text"
+                placeholder="Username"
+                value={newUsername}
+                onChange={(e) => setNewUsername(e.target.value)}
+                className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5"
+              />
+              <input
+                type="password"
+                placeholder="Password (6+ chars)"
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+                className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5"
+              />
+              <select
+                value={newRole}
+                onChange={(e) => setNewRole(e.target.value as UserRole)}
+                className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5"
+              >
+                <option value="OPERATOR">OPERATOR</option>
+                <option value="ADMIN">ADMIN</option>
+              </select>
+              <button
+                onClick={async () => {
+                  if (!newUsername.trim() || newPassword.length < 6) return;
+                  await api.createUser({ username: newUsername.trim(), password: newPassword, role: newRole });
+                  setNewUsername("");
+                  setNewPassword("");
+                  setUsers(await api.listUsers());
+                }}
+                className="rounded-lg bg-sky-600 px-3 py-1.5 font-bold text-white hover:bg-sky-700"
+              >
+                Add User
+              </button>
+            </div>
+            <div className="max-h-44 overflow-auto text-xs">
+              {users.map((u) => (
+                <div key={u.id} className="flex items-center justify-between border-b border-slate-100 py-1.5">
+                  <span>
+                    <strong>{u.username}</strong> ({u.role})
+                  </span>
+                  {u.id !== currentUser.id && (
+                    <button
+                      onClick={async () => {
+                        await api.deleteUser(u.id);
+                        setUsers(await api.listUsers());
+                      }}
+                      className="text-red-600 hover:underline"
+                    >
+                      Delete
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
+            <h3 className="mb-3 text-sm font-semibold text-slate-900">{t("auditLogsTitle")}</h3>
+            <div className="max-h-56 overflow-auto font-mono text-[11px]">
+              {auditLogs.map((l) => (
+                <div key={l.id} className="border-b border-slate-100 py-1 text-slate-700">
+                  [{new Date(l.timestamp).toLocaleTimeString()}] <strong>{l.username}</strong> ({l.role}) →{" "}
+                  <span className="text-sky-700">{l.action}</span> {l.entity_type} {l.entity_id || ""} {l.details || ""}
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

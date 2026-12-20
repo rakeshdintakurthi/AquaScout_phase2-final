@@ -10,7 +10,8 @@ import {
   AlertTriangle,
 } from "lucide-react";
 import { api } from "../api";
-import type { Pond, Reading, Session, TelemetryPayload, Waypoint } from "../types";
+import { useI18n } from "../i18n";
+import type { PhCalibrationRecord, Pond, Reading, Session, TelemetryPayload, Waypoint } from "../types";
 
 interface TestingCenterProps {
   activePond: Pond | null;
@@ -33,6 +34,7 @@ export const TestingCenter: React.FC<TestingCenterProps> = ({
   onRefreshReadings,
   onGoToMap,
 }) => {
+  const { t } = useI18n();
   const [sessionName, setSessionName] = useState("");
   const [testingType, setTestingType] = useState<"manual" | "autonomous">("autonomous");
   const [activeSessionId, setActiveSessionId] = useState<string | null>(() => {
@@ -42,6 +44,46 @@ export const TestingCenter: React.FC<TestingCenterProps> = ({
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const [rawPh4, setRawPh4] = useState<number>(4.22);
+  const [rawPh7, setRawPh7] = useState<number>(7.18);
+  const [calHistory, setCalHistory] = useState<PhCalibrationRecord[]>([]);
+  const [batchCount, setBatchCount] = useState<number>(10);
+
+  const handleCalibratePh = async () => {
+    setBusy(true);
+    setErrorMsg(null);
+    try {
+      const rec = await api.calibratePh(rawPh4, rawPh7);
+      const list = await api.listPhCalibrations();
+      setCalHistory(list);
+      setSuccessMsg(
+        `Simulated pH 4/7 calibrated: slope=${rec.slope}, offset=${rec.offset} (${rec.before_ph} → ${rec.after_ph})`
+      );
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Calibration failed");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleGenerateBatch = async () => {
+    if (!activePond) return;
+    setBusy(true);
+    setErrorMsg(null);
+    try {
+      const created = await api.generateBatchReadings({
+        pond_id: activePond.id,
+        session_id: activeSessionId,
+        count: batchCount,
+      });
+      await onRefreshReadings();
+      setSuccessMsg(`Generated ${created.length} simulated geo-tagged samples in ${activePond.name}.`);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Batch generation failed");
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const activeSession = sessions.find((s) => s.id === activeSessionId) || null;
   const sessionReadings = activeSession
@@ -321,6 +363,8 @@ export const TestingCenter: React.FC<TestingCenterProps> = ({
                     <th className="py-2 pr-3">Temp</th>
                     <th className="py-2 pr-3">Turbidity</th>
                     <th className="py-2 pr-3">TDS</th>
+                    <th className="py-2 pr-3">pH</th>
+                    <th className="py-2 pr-3">WQI</th>
                     <th className="py-2 pr-3">Status</th>
                     <th className="py-2">Time</th>
                   </tr>
@@ -335,6 +379,8 @@ export const TestingCenter: React.FC<TestingCenterProps> = ({
                       <td className="py-2 pr-3 font-mono">{r.temperature.toFixed(1)}°C</td>
                       <td className="py-2 pr-3 font-mono">{r.turbidity.toFixed(1)} NTU</td>
                       <td className="py-2 pr-3 font-mono">{r.tds.toFixed(0)} ppm</td>
+                      <td className="py-2 pr-3 font-mono">{(r.ph ?? 7.2).toFixed(2)}</td>
+                      <td className="py-2 pr-3 font-mono font-semibold">{(r.wqi_score ?? 25).toFixed(1)}</td>
                       <td className="py-2 pr-3">
                         <span
                           className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
@@ -356,6 +402,83 @@ export const TestingCenter: React.FC<TestingCenterProps> = ({
                 </tbody>
               </table>
             )}
+          </div>
+        </div>
+      </div>
+
+      {/* Virtual pH 4/7 Calibration & Batch Sample Generator (R2 / Sim) */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
+          <h3 className="text-sm font-semibold text-slate-900">{t("phCalibrationTitle")}</h3>
+          <p className="mt-0.5 text-xs text-slate-500">
+            Two-point buffer calibration (pH 4.00 & pH 7.00) — clearly labeled as simulated calibration.
+          </p>
+          <div className="mt-3 grid grid-cols-2 gap-3 text-xs">
+            <div>
+              <label className="mb-1 block text-slate-600">Raw Buffer @ pH 4.00</label>
+              <input
+                type="number"
+                step="0.01"
+                value={rawPh4}
+                onChange={(e) => setRawPh4(Number(e.target.value))}
+                className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 font-mono"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-slate-600">Raw Buffer @ pH 7.00</label>
+              <input
+                type="number"
+                step="0.01"
+                value={rawPh7}
+                onChange={(e) => setRawPh7(Number(e.target.value))}
+                className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 font-mono"
+              />
+            </div>
+          </div>
+          <button
+            onClick={handleCalibratePh}
+            disabled={busy}
+            className="mt-3 rounded-lg bg-violet-600 px-4 py-2 text-xs font-bold text-white hover:bg-violet-700 disabled:opacity-50"
+          >
+            {t("calibratePhBtn")}
+          </button>
+          {calHistory.length > 0 && (
+            <div className="mt-3 max-h-28 overflow-auto rounded-lg border border-slate-100 bg-slate-50 p-2 text-[11px] font-mono">
+              {calHistory.slice(0, 5).map((c) => (
+                <div key={c.id}>
+                  {c.id}: slope={c.slope} offset={c.offset} ({c.before_ph}→{c.after_ph}) [SIM]
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
+          <h3 className="text-sm font-semibold text-slate-900">{t("generateBatchBtn")}</h3>
+          <p className="mt-0.5 text-xs text-slate-500">
+            Generate 10, 20, 50, or 100 spatially correlated SIMULATED samples inside {activePond?.name || "selected pond"}.
+          </p>
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            {[10, 20, 50, 100].map((cnt) => (
+              <button
+                key={cnt}
+                onClick={() => setBatchCount(cnt)}
+                className={`rounded-lg px-3 py-1.5 text-xs font-bold ${
+                  batchCount === cnt
+                    ? "bg-sky-600 text-white"
+                    : "border border-slate-200 bg-slate-50 text-slate-700"
+                }`}
+              >
+                {cnt} Samples
+              </button>
+            ))}
+            <button
+              onClick={handleGenerateBatch}
+              disabled={busy || !activePond}
+              className="ml-auto rounded-lg bg-emerald-600 px-4 py-2 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
+            >
+              {t("generateBatchBtn")} ({batchCount})
+            </button>
           </div>
         </div>
       </div>

@@ -119,12 +119,59 @@ class BoatSimulator:
         self.last_command_time = time.monotonic()
 
         # Sensor state (SIMULATED)
+        self._rng = random.Random(42)
+        self.sim_seed = 42
+        self.pollution_level = "moderate"
+        self.low_battery_rth_triggered = False
         self.temperature = 25.2
         self.turbidity = 9.4
         self.tds = 278.0
         self.ph = 7.32
         self.conductivity_us_cm = 427.7
         self._last_sensor_tick = 0.0
+
+    def set_scenario(self, seed: int = 42, pollution_level: str = "moderate") -> None:
+        self.sim_seed = seed
+        self._rng = random.Random(seed)
+        if pollution_level in ("low", "moderate", "high"):
+            self.pollution_level = pollution_level
+
+    def set_battery_percent(self, pct: int) -> None:
+        pct = max(5, min(100, int(pct)))
+        self.battery_percent = pct
+        self.battery_voltage = round(10.8 + (pct / 100.0) * (12.6 - 10.8), 3)
+        if pct >= 20:
+            self.low_battery_rth_triggered = False
+
+    def sample_environment_at(self, lat: float, lng: float) -> Tuple[float, float, float, float, float]:
+        """Generate spatially correlated synthetic water-quality values at (lat, lng)."""
+        mult = 0.55 if self.pollution_level == "low" else 1.55 if self.pollution_level == "high" else 1.0
+        spatial_wave = math.sin((lat - self.home_lat) * 2800.0) + math.cos(
+            (lng - self.home_lng) * 2800.0
+        )
+        hotspot = max(
+            0.0,
+            1.0
+            - haversine_m(lat, lng, self.home_lat - 0.0009, self.home_lng - 0.0007)
+            / 75.0,
+        )
+        temp = round(
+            24.8 + spatial_wave * 1.4 + hotspot * 5.8 * mult + self._rng.uniform(-0.22, 0.22), 2
+        )
+        turb = round(
+            max(1.5, 9.2 + spatial_wave * 3.8 + hotspot * 28.0 * mult + self._rng.uniform(-0.6, 0.6)),
+            2,
+        )
+        tds = round(
+            max(80.0, 275.0 + spatial_wave * 52.0 + hotspot * 430.0 * mult + self._rng.uniform(-6.0, 6.0)),
+            1,
+        )
+        cond = round(tds / 0.65, 1)
+        ph = round(
+            max(5.2, min(9.4, 7.35 - hotspot * 0.95 * mult + spatial_wave * 0.15 + self._rng.uniform(-0.04, 0.04))),
+            2,
+        )
+        return temp, turb, tds, ph, cond
 
     def reset_to_pond(self, center_lat: float, center_lng: float) -> None:
         self.home_lat = center_lat
@@ -444,34 +491,22 @@ class BoatSimulator:
         else:
             self.speed_mps = 0.0
 
+        # Automatic return-to-home when battery falls below 20%
+        if (
+            self.battery_percent < 20
+            and not self.returning_home
+            and not self.emergency_stop_active
+            and not self.low_battery_rth_triggered
+        ):
+            self.low_battery_rth_triggered = True
+            self.return_to_start()
+            self.movement_status = f"Low Battery ({self.battery_percent}%) — Auto Returning Home"
+
         # Update simulated water quality sensors every ~1.0s
         if now - self._last_sensor_tick >= 1.0:
             self._last_sensor_tick = now
-            # Spatially varying field so moving around the pond produces realistic changes
-            spatial_wave = math.sin((self.lat - self.home_lat) * 2800.0) + math.cos(
-                (self.lng - self.home_lng) * 2800.0
-            )
-            hotspot = max(
-                0.0,
-                1.0
-                - haversine_m(self.lat, self.lng, self.home_lat - 0.0009, self.home_lng - 0.0007)
-                / 75.0,
-            )
-
-            self.temperature = round(
-                24.8 + spatial_wave * 1.4 + hotspot * 5.8 + random.uniform(-0.22, 0.22), 2
-            )
-            self.turbidity = round(
-                max(1.5, 9.2 + spatial_wave * 3.8 + hotspot * 28.0 + random.uniform(-0.6, 0.6)), 2
-            )
-            self.tds = round(
-                max(80.0, 275.0 + spatial_wave * 52.0 + hotspot * 430.0 + random.uniform(-6.0, 6.0)),
-                1,
-            )
-            self.conductivity_us_cm = round(self.tds / 0.65, 1)
-            self.ph = round(
-                max(5.5, min(9.0, 7.35 - hotspot * 0.85 + spatial_wave * 0.15 + random.uniform(-0.04, 0.04))),
-                2,
+            self.temperature, self.turbidity, self.tds, self.ph, self.conductivity_us_cm = (
+                self.sample_environment_at(self.lat, self.lng)
             )
 
     def current_quality_status(self, thresholds: ThresholdSettings) -> QualityStatus:

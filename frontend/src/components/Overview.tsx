@@ -178,13 +178,13 @@ export const Overview: React.FC<OverviewProps> = ({
         <div className="card-3d flex flex-col rounded-xl p-3.5 lg:col-span-6">
           <div className="mb-2.5 flex items-center justify-between">
             <h2 className="text-xs font-bold uppercase tracking-wider text-slate-700">
-              {t.pondMapTitle} — {activePond?.name}
+              {t("pondMapTitle")} — {activePond?.name}
             </h2>
             <button
               onClick={() => onSelectTab("map")}
               className="flex items-center gap-1 text-xs font-semibold text-sky-600 hover:text-sky-700"
             >
-              {t.missionMapLink} <ArrowRight className="h-3.5 w-3.5" />
+              {t("missionMapLink")} <ArrowRight className="h-3.5 w-3.5" />
             </button>
           </div>
 
@@ -214,11 +214,11 @@ export const Overview: React.FC<OverviewProps> = ({
             <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <h2 className="text-xs font-bold uppercase tracking-wider text-slate-700">
-                  {t.trendTitle}
+                  {t("trendTitle")}
                 </h2>
                 {isSim && (
                   <span className="rounded bg-amber-50 px-1.5 py-0.5 text-[9px] font-bold text-amber-700 ring-1 ring-amber-200">
-                    {t.simulatedBadge}
+                    {t("simulatedBadge")}
                   </span>
                 )}
               </div>
@@ -331,7 +331,7 @@ export const Overview: React.FC<OverviewProps> = ({
           <div className="grid grid-cols-2 gap-2.5 xl:grid-cols-4">
             <div className="card-3d rounded-xl p-3">
               <div className="flex items-center justify-between text-[10px] font-semibold uppercase text-slate-500">
-                <span>{t.waterTemp}</span>
+                <span>{t("waterTemp")}</span>
                 <Thermometer className="h-3.5 w-3.5 text-sky-600" />
               </div>
               <div className="mt-1.5 font-mono text-xl font-bold text-slate-900">
@@ -351,7 +351,7 @@ export const Overview: React.FC<OverviewProps> = ({
 
             <div className="card-3d rounded-xl p-3">
               <div className="flex items-center justify-between text-[10px] font-semibold uppercase text-slate-500">
-                <span>{t.turbidity}</span>
+                <span>{t("turbidity")}</span>
                 <Waves className="h-3.5 w-3.5 text-amber-600" />
               </div>
               <div className="mt-1.5 font-mono text-xl font-bold text-slate-900">
@@ -371,7 +371,7 @@ export const Overview: React.FC<OverviewProps> = ({
 
             <div className="card-3d rounded-xl p-3">
               <div className="flex items-center justify-between text-[10px] font-semibold uppercase text-slate-500">
-                <span>{t.tds}</span>
+                <span>{t("tds")}</span>
                 <Droplets className="h-3.5 w-3.5 text-emerald-600" />
               </div>
               <div className="mt-1.5 font-mono text-xl font-bold text-slate-900">
@@ -391,7 +391,7 @@ export const Overview: React.FC<OverviewProps> = ({
 
             <div className="card-3d rounded-xl p-3">
               <div className="flex items-center justify-between text-[10px] font-semibold uppercase text-slate-500">
-                <span>{t.phLevel}</span>
+                <span>{t("phLevel")}</span>
                 <FlaskConical className="h-3.5 w-3.5 text-violet-600" />
               </div>
               <div className="mt-1.5 font-mono text-xl font-bold text-slate-900">
@@ -417,13 +417,13 @@ export const Overview: React.FC<OverviewProps> = ({
         <div className="card-3d rounded-xl p-3.5 lg:col-span-6">
           <div className="mb-2 flex items-center justify-between">
             <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700">
-              {t.recentRecords}
+              {t("recentRecords")}
             </h3>
             <button
               onClick={() => onSelectTab("history")}
               className="text-xs font-semibold text-sky-600 hover:underline"
             >
-              {t.fullHistory}
+              {t("fullHistory")}
             </button>
           </div>
           <div className="overflow-x-auto">
@@ -470,13 +470,13 @@ export const Overview: React.FC<OverviewProps> = ({
           <div className="mb-2 flex items-center justify-between">
             <h3 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-slate-700">
               <Activity className="h-3.5 w-3.5 text-sky-600" />
-              {t.sensorHealth}
+              {t("sensorHealth")}
             </h3>
             <button
               onClick={() => onSelectTab("testing")}
               className="text-xs font-semibold text-sky-600 hover:underline"
             >
-              {t.openTestingCenter}
+              {t("openTestingCenter")}
             </button>
           </div>
 

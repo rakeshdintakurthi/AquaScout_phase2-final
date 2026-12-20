@@ -78,6 +78,9 @@ export interface Reading {
   tds: number;
   ph?: number;
   conductivity_us_cm?: number;
+  wqi_score?: number;
+  wqi_class?: string;
+  wqi_contributions?: Record<string, number>;
   status: QualityStatus;
   is_simulated: boolean;
   turbidity_calibrated: boolean;
@@ -92,6 +95,10 @@ export interface ThresholdSettings {
   turbidity_critical: number;
   tds_warning: number;
   tds_critical: number;
+  ph_min?: number;
+  ph_max?: number;
+  wqi_critical?: number;
+  cpcb_source?: string;
 }
 
 export interface HardwareSettings {
@@ -102,6 +109,9 @@ export interface HardwareSettings {
   turbidity_calibrated: boolean;
   temp_offset: number;
   tds_offset: number;
+  ph_slope?: number;
+  ph_offset?: number;
+  ph_calibrated?: boolean;
   satellite_provider?: "esri" | "maptiler" | "mapbox";
   satellite_api_key?: string;
 }
@@ -109,6 +119,8 @@ export interface HardwareSettings {
 export interface AppSettings {
   mode: OperatingMode;
   active_pond_id: string;
+  sim_seed?: number;
+  pollution_level?: string;
   thresholds: ThresholdSettings;
   hardware: HardwareSettings;
 }
@@ -148,13 +160,101 @@ export interface TelemetryPayload {
   turbidity_calibrated: boolean;
   tds: number | null;
   ph?: number | null;
+  ph_installed?: boolean;
   conductivity_us_cm?: number | null;
+  wqi_score?: number | null;
+  wqi_class?: string | null;
+  wqi_contributions?: Record<string, number> | null;
   quality_status: QualityStatus;
   sensors_connected: boolean;
   last_sensor_update: string;
   emergency_stop_active: boolean;
   failsafe_triggered: boolean;
   timestamp: string;
+}
+
+export interface AlertItem {
+  id: string;
+  alert_type: string;
+  severity: "WARNING" | "CRITICAL" | string;
+  description: string;
+  reading_value?: number | null;
+  threshold_value?: number | null;
+  sample_id?: string | null;
+  pond_id?: string | null;
+  latitude?: number | null;
+  longitude?: number | null;
+  timestamp: string;
+  acknowledged: boolean;
+  acknowledged_by?: string | null;
+  acknowledged_at?: string | null;
+  resolved: boolean;
+  resolved_by?: string | null;
+  resolved_at?: string | null;
+  messages: Record<string, string>;
+}
+
+export interface PhCalibrationRecord {
+  id: string;
+  raw_ph4: number;
+  raw_ph7: number;
+  slope: number;
+  offset: number;
+  before_ph: number;
+  after_ph: number;
+  is_simulated: boolean;
+  calibrated_by: string;
+  timestamp: string;
+}
+
+export type UserRole = "OPERATOR" | "ADMIN";
+
+export interface UserPublic {
+  id: string;
+  username: string;
+  role: UserRole;
+  created_at: string;
+}
+
+export interface TokenResponse {
+  access_token: string;
+  token_type: string;
+  expires_in_sec: number;
+  user: UserPublic;
+}
+
+export interface AuditLogEntry {
+  id: string;
+  username: string;
+  role: string;
+  action: string;
+  entity_type: string;
+  entity_id?: string | null;
+  details?: string | null;
+  timestamp: string;
+}
+
+export interface SurveyMetrics {
+  sample_count: number;
+  avg_temperature: number;
+  avg_turbidity: number;
+  avg_tds: number;
+  avg_ph: number;
+  avg_wqi: number;
+}
+
+export interface SurveyComparison {
+  session_a: Session;
+  session_b: Session;
+  metrics_a: SurveyMetrics;
+  metrics_b: SurveyMetrics;
+  deltas: {
+    temperature: number;
+    turbidity: number;
+    tds: number;
+    ph: number;
+    wqi: number;
+  };
 }
 
 export interface SensorPoint {
