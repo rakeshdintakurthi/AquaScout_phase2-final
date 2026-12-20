@@ -49,6 +49,67 @@ import type {
   Waypoint,
 } from "./types";
 
+const FALLBACK_PONDS: Pond[] = [
+  {
+    id: "pond-powai",
+    name: "Powai Lake Research Basin",
+    center_lat: 19.1265,
+    center_lng: 72.9052,
+    zoom: 17,
+    is_custom: false,
+    boundary: [
+      { lat: 19.1279, lng: 72.9035 },
+      { lat: 19.1281, lng: 72.9062 },
+      { lat: 19.1267, lng: 72.9073 },
+      { lat: 19.1251, lng: 72.9068 },
+      { lat: 19.1249, lng: 72.9041 },
+      { lat: 19.1262, lng: 72.9031 },
+    ],
+  },
+  {
+    id: "pond-samarlakota",
+    name: "Samarlakota Canal & Reservoir, AP",
+    center_lat: 17.0532,
+    center_lng: 82.1695,
+    zoom: 16,
+    is_custom: false,
+    boundary: [
+      { lat: 17.0558, lng: 82.1665 },
+      { lat: 17.056, lng: 82.1725 },
+      { lat: 17.051, lng: 82.1732 },
+      { lat: 17.0502, lng: 82.1668 },
+    ],
+  },
+  {
+    id: "pond-kakinada",
+    name: "Kakinada Harbor & Creek Basin, AP",
+    center_lat: 16.9604,
+    center_lng: 82.2565,
+    zoom: 15,
+    is_custom: false,
+    boundary: [
+      { lat: 16.966, lng: 82.2505 },
+      { lat: 16.9665, lng: 82.263 },
+      { lat: 16.955, lng: 82.264 },
+      { lat: 16.9542, lng: 82.2512 },
+    ],
+  },
+  {
+    id: "pond-rajahmundry",
+    name: "Rajahmundry Godavari River Basin, AP",
+    center_lat: 17.0005,
+    center_lng: 81.7715,
+    zoom: 15,
+    is_custom: false,
+    boundary: [
+      { lat: 17.007, lng: 81.765 },
+      { lat: 17.0075, lng: 81.778 },
+      { lat: 16.9945, lng: 81.779 },
+      { lat: 16.9938, lng: 81.7655 },
+    ],
+  },
+];
+
 const DEFAULT_SETTINGS: AppSettings = {
   mode: "SIMULATION",
   active_pond_id: "pond-powai",
@@ -100,7 +161,7 @@ export function App() {
   );
 
   const [networkOnline, setNetworkOnline] = useState(true);
-  const [ponds, setPonds] = useState<Pond[]>([]);
+  const [ponds, setPonds] = useState<Pond[]>(FALLBACK_PONDS);
   const [missions, setMissions] = useState<Mission[]>([]);
   const [sessions, setSessions] = useState<Session[]>([]);
   const [readings, setReadings] = useState<Reading[]>([]);
@@ -217,10 +278,14 @@ export function App() {
   }, [activePond, setSimBoundary]);
 
   const handleSelectPond = async (pondId: string) => {
-    await api.selectPond(pondId);
     setSettings((prev) => ({ ...prev, active_pond_id: pondId }));
     setWaypoints([]);
-    refreshMissions(pondId);
+    try {
+      await api.selectPond(pondId);
+      refreshMissions(pondId);
+    } catch {
+      // Offline mode: local pond selection still works via activePond
+    }
   };
 
   const handleToggleMode = async (mode: OperatingMode) => {

@@ -77,21 +77,33 @@ async function req<T>(url: string, options?: RequestInit): Promise<T> {
   const fullUrl = url.startsWith("http") ? url : `${getBackendBaseUrl()}${url}`;
   const token = getAuthToken();
   const authHeader: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
-  const res = await fetch(fullUrl, {
-    headers: { "Content-Type": "application/json", ...authHeader, ...(options?.headers || {}) },
-    ...options,
-  });
-  if (!res.ok) {
-    let msg = `Request failed (${res.status})`;
-    try {
-      const body = await res.json();
-      msg = body.detail || msg;
-    } catch {
-      // ignore
+  const ctrl = new AbortController();
+  const timer = window.setTimeout(() => ctrl.abort(), 6000);
+  try {
+    const res = await fetch(fullUrl, {
+      headers: { "Content-Type": "application/json", ...authHeader, ...(options?.headers || {}) },
+      signal: ctrl.signal,
+      ...options,
+    });
+    if (!res.ok) {
+      let msg = `Request failed (${res.status})`;
+      try {
+        const body = await res.json();
+        msg = body.detail || msg;
+      } catch {
+        // ignore
+      }
+      throw new Error(msg);
     }
-    throw new Error(msg);
+    return res.json() as Promise<T>;
+  } catch (err) {
+    if (err instanceof DOMException && err.name === "AbortError") {
+      throw new Error("Server connection timed out. Check Backend URL or use Offline Mode.");
+    }
+    throw err;
+  } finally {
+    window.clearTimeout(timer);
   }
-  return res.json() as Promise<T>;
 }
 
 export const api = {
