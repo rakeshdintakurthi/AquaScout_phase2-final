@@ -73,6 +73,8 @@ export const BoatControls: React.FC<BoatControlsProps> = ({
   const [controllerMode, setControllerMode] = useState<"dpad" | "gamepad">("dpad");
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [sampleMsg, setSampleMsg] = useState<string | null>(null);
+  const [lastSample, setLastSample] = useState<Reading | null>(null);
+  const [testingNow, setTestingNow] = useState(false);
 
   const heldKeysRef = useRef<Set<string>>(new Set());
   const keyTimerRef = useRef<number | null>(null);
@@ -219,19 +221,25 @@ export const BoatControls: React.FC<BoatControlsProps> = ({
     }
   };
 
-  const handleCollectSample = async () => {
+  const handleCollectSample = async (): Promise<Reading | null> => {
     setErrorMsg(null);
+    setTestingNow(true);
     try {
       const saved = await api.collectReading({
         pond_id: activePondId,
         latitude: boatState.latitude ?? undefined,
         longitude: boatState.longitude ?? undefined,
       });
+      setLastSample(saved);
       await onRefreshReadings();
-      setSampleMsg(`Sample ${saved.id} saved (${saved.status}) at current boat GPS.`);
-      setTimeout(() => setSampleMsg(null), 3500);
+      setSampleMsg(`Test ${saved.id} complete (${saved.status}) — WQI ${(saved.wqi_score ?? 25).toFixed(1)}`);
+      setTimeout(() => setSampleMsg(null), 4000);
+      return saved;
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Failed to collect sample");
+      return null;
+    } finally {
+      setTestingNow(false);
     }
   };
 
@@ -273,6 +281,7 @@ export const BoatControls: React.FC<BoatControlsProps> = ({
             onStartMission={() =>
               handleAction(() => api.startMission(activePondId, waypoints, throttle))
             }
+            onTestAtLocation={handleCollectSample}
             compact
           />
         </div>
@@ -643,6 +652,78 @@ export const BoatControls: React.FC<BoatControlsProps> = ({
                 <Home className="h-3.5 w-3.5" />
               </button>
             </div>
+          </div>
+
+          {/* On-Location Water Quality Test & Results Card */}
+          <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-3">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <div className="text-[11px] font-bold uppercase tracking-wider text-emerald-900">
+                  Location Water Test
+                </div>
+                <div className="text-[10px] text-emerald-700">
+                  Test Temp, TDS, Turbidity, pH & WQI at boat GPS
+                </div>
+              </div>
+              <button
+                onClick={handleCollectSample}
+                disabled={testingNow}
+                className="btn-3d flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
+              >
+                <FlaskConical className="h-3.5 w-3.5" />
+                {testingNow ? "Testing..." : "Test Here"}
+              </button>
+            </div>
+
+            {lastSample && (
+              <div className="mt-2.5 rounded-lg border border-emerald-200 bg-white p-2.5 text-[11px]">
+                <div className="flex items-center justify-between border-b border-slate-100 pb-1.5">
+                  <span className="font-mono font-bold text-sky-700">
+                    {lastSample.id}{" "}
+                    <span className="ml-1 rounded bg-amber-50 px-1 text-[9px] text-amber-700">
+                      {lastSample.is_simulated ? "SIMULATED" : "HARDWARE"}
+                    </span>
+                  </span>
+                  <span
+                    className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                      lastSample.status === "CRITICAL"
+                        ? "bg-red-50 text-red-700"
+                        : lastSample.status === "WARNING"
+                        ? "bg-amber-50 text-amber-700"
+                        : "bg-emerald-50 text-emerald-700"
+                    }`}
+                  >
+                    {lastSample.status}
+                  </span>
+                </div>
+                <div className="mt-2 grid grid-cols-2 gap-1.5 font-mono text-[11px]">
+                  <div className="rounded bg-slate-50 px-2 py-1">
+                    <span className="text-slate-500">Temp:</span>{" "}
+                    <strong>{lastSample.temperature.toFixed(1)} °C</strong>
+                  </div>
+                  <div className="rounded bg-slate-50 px-2 py-1">
+                    <span className="text-slate-500">TDS:</span>{" "}
+                    <strong>{lastSample.tds.toFixed(0)} ppm</strong>
+                  </div>
+                  <div className="rounded bg-slate-50 px-2 py-1">
+                    <span className="text-slate-500">Turb:</span>{" "}
+                    <strong>{lastSample.turbidity.toFixed(1)} NTU</strong>
+                  </div>
+                  <div className="rounded bg-slate-50 px-2 py-1">
+                    <span className="text-slate-500">pH:</span>{" "}
+                    <strong>{(lastSample.ph ?? 7.2).toFixed(2)}</strong>
+                  </div>
+                </div>
+                <div className="mt-1.5 flex items-center justify-between text-[10px] text-slate-500">
+                  <span>
+                    WQI: <strong className="text-slate-800">{(lastSample.wqi_score ?? 25).toFixed(1)}</strong> ({lastSample.wqi_class || "Good"})
+                  </span>
+                  <span className="font-mono">
+                    {lastSample.latitude.toFixed(4)}, {lastSample.longitude.toFixed(4)}
+                  </span>
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Emergency Stop */}

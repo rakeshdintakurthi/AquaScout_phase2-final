@@ -22,6 +22,16 @@ from slowapi.util import get_remote_address
 import auth
 import database as db
 from alerts import CPCB_REFERENCE_STANDARDS, create_system_alert, evaluate_reading_alerts
+from assistant import (
+    AlertService,
+    AssistantIntent,
+    BoatStatusService,
+    ConversationManager,
+    HistoricalDataService,
+    IntentClassifier,
+    MultilingualService,
+    WaterQualityService,
+)
 from hal import Esp32HardwareAdapter, SimulatedHardwareAdapter
 from hardware_bridge import HardwareBridge
 from models import (
@@ -82,6 +92,7 @@ simulator = BoatSimulator()
 hw_bridge = HardwareBridge()
 sim_adapter = SimulatedHardwareAdapter(simulator)
 hw_adapter = Esp32HardwareAdapter(hw_bridge)
+conversation_manager = ConversationManager()
 dashboard_clients: Set[WebSocket] = set()
 app_settings: AppSettings = AppSettings()
 limiter = Limiter(key_func=get_remote_address)
@@ -1065,129 +1076,173 @@ async def assistant_chat(
     req: AssistantChatRequest,
     user: UserPublic = Depends(auth.require_user),
 ) -> AssistantChatResponse:
-    text = req.message.strip().lower()
     lang = req.lang if req.lang in ("en", "te", "hi") else "en"
+    conv_key = f"{user.username}:{req.session_id}"
+    conv = conversation_manager.get(conv_key)
+    intent, metric = IntentClassifier.classify(
+        req.message, last_metric=conv.last_metric, last_intent=conv.last_intent
+    )
+
     tel = build_telemetry()
     pond = get_active_pond()
+    data_source = "SIMULATED" if tel.is_simulated else ("HARDWARE" if tel.hardware_connected else "UNAVAILABLE")
+    text = req.message.strip().lower()
+    action_taken: Optional[str] = None
+    refresh_readings = False
+    refresh_alerts = False
 
-    # 1. Emergency Stop
-    if any(k in text for k in ("emergency", "e-stop", "estop", "అత్యవసర", "आपातकाल")):
-        await sim_adapter.emergency_stop()
-        await hw_adapter.emergency_stop()
-        db.add_audit_log(user.username, user.role.value, "ASSISTANT_ESTOP", "boat", None)
-        replies = {
-            "en": "Emergency stop activated. All motors are halted.",
-            "te": "అత్యవసర స్టాప్ యాక్టివేట్ అయింది. అన్ని మోటార్లు ఆగిపోయాయి.",
-            "hi": "इमरजेंसी स्टॉप सक्रिय हो गया है। सभी मोटरें बंद कर दी गई हैं।",
-        }
-        return AssistantChatResponse(reply=replies[lang], action_taken="EMERGENCY_STOP")
-
-    # 2. Return Home
-    if any(k in text for k in ("return home", "go home", "rth", "హోమ్", "వాపస్", "घर", "वापस")):
-        if app_settings.mode == OperatingMode.SIMULATION and not simulator.emergency_stop_active:
-            simulator.return_to_start()
-            db.add_audit_log(user.username, user.role.value, "ASSISTANT_RTH", "boat", None)
-            replies = {
-                "en": f"Returning AquaScout to home position at {pond.name}.",
-                "te": f"{pond.name} లోని హోమ్ స్థానానికి AquaScout తిరిగి వస్తోంది.",
-                "hi": f"AquaScout {pond.name} के होम स्थान पर लौट रही है।",
-            }
-            return AssistantChatResponse(reply=replies[lang], action_taken="RETURN_HOME")
-
-    # 3. Collect Sample
-    if any(k in text for k in ("collect", "take sample", "sample", "నమూనా", "శాంపిల్", "नमूना", "सैंपल")):
-        saved = await collect_reading(ReadingCreate(pond_id=pond.id), user=user)
-        replies = {
-            "en": f"Sample {saved.id} saved: Temp {saved.temperature}°C, Turbidity {saved.turbidity} NTU, TDS {saved.tds} ppm, pH {saved.ph}, WQI {saved.wqi_score} ({saved.wqi_class}).",
-            "te": f"నమూనా {saved.id} సేవ్ అయింది: ఉష్ణోగ్రత {saved.temperature}°C, మబ్బుదనం {saved.turbidity} NTU, TDS {saved.tds} ppm, pH {saved.ph}, WQI {saved.wqi_score}.",
-            "hi": f"नमूना {saved.id} सहेजा गया: तापमान {saved.temperature}°C, मैलापन {saved.turbidity} NTU, TDS {saved.tds} ppm, pH {saved.ph}, WQI {saved.wqi_score}.",
-        }
-        return AssistantChatResponse(
-            reply=replies[lang], action_taken="COLLECT_SAMPLE", refresh_readings=True, refresh_alerts=True
-        )
-
-    # 4. Boat Movement Commands
-    move_map = [
-        (("forward", "ahead", "move up", "ముందుకు", "आगे"), MoveDirection.FORWARD, "Moving forward", "ముందుకు వెళ్తోంది", "आगे बढ़ रही है"),
-        (("reverse", "backward", "back", "వెనక్కి", "पीछे"), MoveDirection.BACKWARD, "Moving backward", "వెనక్కి వెళ్తోంది", "पीछे जा रही है"),
-        (("left", "ఎడమ", "बाएं"), MoveDirection.LEFT, "Turning left", "ఎడమ వైపుకు తిరుగుతోంది", "बाएं मुड़ रही है"),
-        (("right", "కుడి", "दाएं"), MoveDirection.RIGHT, "Turning right", "కుడి వైపుకు తిరుగుతోంది", "दाएं मुड़ रही है"),
-        (("stop", "halt", "ఆపు", "रोको"), MoveDirection.STOP, "Boat stopped", "బోట్ ఆగిపోయింది", "बोट रुक गई है"),
-    ]
-    for keys, direction, en_m, te_m, hi_m in move_map:
-        if any(k in text for k in keys):
-            if app_settings.mode == OperatingMode.SIMULATION:
-                await sim_adapter.send_move(direction, simulator.speed_setting)
+    if intent == AssistantIntent.NAVIGATION_COMMAND:
+        if any(k in text for k in ("emergency", "e-stop", "estop", "అత్యవసర", "आपातकाल")):
+            await sim_adapter.emergency_stop()
+            await hw_adapter.emergency_stop()
+            db.add_audit_log(user.username, user.role.value, "ASSISTANT_ESTOP", "boat", None)
+            action_taken = "EMERGENCY_STOP"
+            reply = {
+                "en": "Emergency stop activated. All motors are halted.",
+                "te": "అత్యవసర స్టాప్ యాక్టివేట్ అయింది. అన్ని మోటార్లు ఆగిపోయాయి.",
+                "hi": "इमरजेंसी स्टॉप सक्रिय हो गया है। सभी मोटरें बंद कर दी गई हैं।",
+            }[lang]
+        elif any(k in text for k in ("return home", "go home", "rth", "హోమ్", "వాపస్", "घर", "वापस")):
+            if app_settings.mode == OperatingMode.HARDWARE and not hw_bridge.connected:
+                reply = {
+                    "en": "Cannot execute Return-to-Home: ESP32 hardware is disconnected.",
+                    "te": "ESP32 హార్డ్‌వేర్ డిస్‌కనెక్ట్ అయినందున హోమ్ రిటర్న్ సాధ్యం కాదు.",
+                    "hi": "ESP32 हार्डवेयर डिस्कनेक्ट होने के कारण रिटर्न-टू-होम संभव नहीं है।",
+                }[lang]
+            elif simulator.emergency_stop_active:
+                reply = {
+                    "en": "Cannot return home while Emergency Stop is active. Clear E-Stop first.",
+                    "te": "E-Stop యాక్టివ్‌గా ఉన్నప్పుడు తిరిగి వెళ్ళలేరు.",
+                    "hi": "E-Stop सक्रिय रहते हुए होम रिटर्न नहीं हो सकता।",
+                }[lang]
             else:
-                await hw_adapter.send_move(direction, 60)
-            replies = {"en": en_m, "te": te_m, "hi": hi_m}
-            return AssistantChatResponse(reply=replies[lang], action_taken=f"MOVE_{direction.value}")
+                simulator.return_to_start()
+                db.add_audit_log(user.username, user.role.value, "ASSISTANT_RTH", "boat", None)
+                action_taken = "RETURN_HOME"
+                reply = {
+                    "en": f"Returning AquaScout to home position at {pond.name}.",
+                    "te": f"{pond.name} లోని హోమ్ స్థానానికి AquaScout తిరిగి వస్తోంది.",
+                    "hi": f"AquaScout {pond.name} के होम स्थान पर लौट रही है।",
+                }[lang]
+        else:
+            direction = MoveDirection.STOP
+            en_m, te_m, hi_m = "Boat stopped.", "బోట్ ఆగిపోయింది.", "बोट रुक गई है।"
+            for keys, d, em, tm, hm in (
+                (("forward", "ahead", "ముందుకు", "आगे"), MoveDirection.FORWARD, "Moving forward.", "ముందుకు వెళ్తోంది.", "आगे बढ़ रही है।"),
+                (("reverse", "backward", "వెనక్కి", "पीछे"), MoveDirection.BACKWARD, "Moving backward.", "వెనక్కి వెళ్తోంది.", "पीछे जा रही है।"),
+                (("left", "ఎడమ", "बाएं"), MoveDirection.LEFT, "Turning left.", "ఎడమ వైపుకు తిరుగుతోంది.", "बाएं मुड़ रही है।"),
+                (("right", "కుడి", "दाएं"), MoveDirection.RIGHT, "Turning right.", "కుడి వైపుకు తిరుగుతోంది.", "दाएं मुड़ रही है।"),
+            ):
+                if any(k in text for k in keys):
+                    direction, en_m, te_m, hi_m = d, em, tm, hm
+                    break
 
-    # 5. Alerts & Hotspots
-    if any(k in text for k in ("alert", "warning", "critical", "hotspot", "హెచ్చరిక", "अलर्ट", "चेतावनी")):
-        unresolved = db.list_alerts(resolved=False, limit=50)
-        readings = db.list_readings(pond_id=pond.id, limit=200)
-        hotspots = detect_worst_hotspots([r.model_dump() for r in readings], 0.20)
-        top_msg = (
-            f"Top hotspot {hotspots[0]['id']} has WQI {hotspots[0]['wqi_score']}."
-            if hotspots
-            else "No hotspots recorded yet."
-        )
-        replies = {
-            "en": f"There are {len(unresolved)} unresolved alerts. {top_msg}",
-            "te": f"{len(unresolved)} పరిష్కరించని హెచ్చరికలు ఉన్నాయి. {top_msg}",
-            "hi": f"{len(unresolved)} अनसुलझे अलर्ट हैं। {top_msg}",
-        }
-        return AssistantChatResponse(reply=replies[lang])
+            if app_settings.mode == OperatingMode.HARDWARE:
+                ok = await hw_adapter.send_move(direction, 60 if direction != MoveDirection.STOP else 0)
+                if not ok:
+                    reply = {
+                        "en": "Hardware command failed: ESP32 is disconnected or E-Stop is active.",
+                        "te": "హార్డ్‌వేర్ ఆదేశం విఫలమైంది: ESP32 డిస్‌కనెక్ట్ అయింది.",
+                        "hi": "हार्डवेयर कमांड विफल: ESP32 डिस्कनेक्ट है या E-Stop सक्रिय है।",
+                    }[lang]
+                else:
+                    action_taken = f"MOVE_{direction.value}"
+                    reply = {"en": en_m, "te": te_m, "hi": hi_m}[lang]
+            else:
+                await sim_adapter.send_move(direction, simulator.speed_setting)
+                action_taken = f"MOVE_{direction.value}"
+                reply = {"en": en_m, "te": te_m, "hi": hi_m}[lang]
 
-    # 6. Water Quality & WQI
-    if any(k in text for k in ("water", "quality", "wqi", "ph", "turbidity", "tds", "temp", "నీటి", "నాణ్యత", "जल", "गुणवत्ता")):
-        if not tel.sensors_connected:
-            replies = {
-                "en": "Sensors are currently disconnected in Hardware mode.",
-                "te": "హార్డ్‌వేర్ మోడ్‌లో సెన్సార్లు ప్రస్తుతం డిస్‌కనెక్ట్ అయ్యాయి.",
-                "hi": "हार्डवेयर मोड में सेंसर अभी डिस्कनेक्ट हैं।",
-            }
-            return AssistantChatResponse(reply=replies[lang])
-        replies = {
-            "en": f"Live {pond.name} readings: Temp {tel.temperature}°C, Turbidity {tel.turbidity} NTU, TDS {tel.tds} ppm, pH {tel.ph}. WQI is {tel.wqi_score} ({tel.wqi_class}).",
-            "te": f"{pond.name} ప్రత్యక్ష రీడింగ్స్: ఉష్ణోగ్రత {tel.temperature}°C, మబ్బుదనం {tel.turbidity} NTU, TDS {tel.tds} ppm, pH {tel.ph}. WQI {tel.wqi_score} ({tel.wqi_class}).",
-            "hi": f"{pond.name} लाइव रीडिंग: तापमान {tel.temperature}°C, मैलापन {tel.turbidity} NTU, TDS {tel.tds} ppm, pH {tel.ph}। WQI {tel.wqi_score} ({tel.wqi_class}) है।",
-        }
-        return AssistantChatResponse(reply=replies[lang])
+    elif intent == AssistantIntent.AUTONOMOUS_MODE:
+        if app_settings.mode == OperatingMode.HARDWARE:
+            reply = {
+                "en": "Autonomous monitoring in Hardware Mode requires active GPS and Compass/IMU lock on the ESP32. Switch to Simulation Mode to run a virtual autonomous mission.",
+                "te": "హార్డ్‌వేర్ మోడ్‌లో స్వయంచాలక మిషన్‌కు GPS మరియు కంపాస్ అవసరం. వర్చువల్ మిషన్ కోసం సిమ్యులేషన్ మోడ్‌కు మారండి.",
+                "hi": "हार्डवेयर मोड में स्वायत्त मिशन के लिए GPS और कंपास आवश्यक है। वर्चुअल मिशन के लिए सिमुलेशन मोड चुनें।",
+            }[lang]
+        elif simulator.waypoints:
+            simulator.start_mission(simulator.waypoints, simulator.speed_setting)
+            action_taken = "START_MISSION"
+            reply = {
+                "en": f"Started autonomous monitoring across {len(simulator.waypoints)} waypoints at {pond.name}.",
+                "te": f"{pond.name} లో {len(simulator.waypoints)} వేపాయింట్లతో స్వయంచాలక పర్యవేక్షణ ప్రారంభమైంది.",
+                "hi": f"{pond.name} में {len(simulator.waypoints)} वेपॉइंट के साथ स्वायत्त निगरानी शुरू हो गई है।",
+            }[lang]
+        else:
+            reply = {
+                "en": f"Ready for autonomous monitoring at {pond.name}, but no waypoints are set yet. Add waypoints on the Mission Map to start.",
+                "te": f"{pond.name} లో స్వయంచాలక పర్యవేక్షణకు సిద్ధంగా ఉంది, కానీ ఇంకా వేపాయింట్లు లేవు. మిషన్ మ్యాప్‌లో వేపాయింట్లు జోడించండి.",
+                "hi": f"{pond.name} में स्वायत्त निगरानी तैयार है, लेकिन अभी कोई वेपॉइंट सेट नहीं है। मिशन मैप पर वेपॉइंट जोड़ें।",
+            }[lang]
 
-    # 7. Boat Status / Battery / GPS
-    if any(k in text for k in ("status", "battery", "gps", "location", "speed", "heading", "స్థితి", "బ్యాటరీ", "स्थिति", "बैटरी")):
-        pos = f"{tel.latitude}, {tel.longitude}" if tel.latitude is not None else "Unavailable"
-        replies = {
-            "en": f"AquaScout is {tel.boat_status.value} in {tel.mode.value} mode at {pond.name}. Battery {tel.battery_percent}%, Speed {tel.speed_mps} m/s, GPS {pos}.",
-            "te": f"AquaScout {pond.name} లో {tel.boat_status.value} స్థితిలో ఉంది. బ్యాటరీ {tel.battery_percent}%, వేగం {tel.speed_mps} m/s, GPS {pos}.",
-            "hi": f"AquaScout {pond.name} में {tel.boat_status.value} स्थिति में है। बैटरी {tel.battery_percent}%, गति {tel.speed_mps} m/s, GPS {pos}।",
-        }
-        return AssistantChatResponse(reply=replies[lang])
+    elif intent == AssistantIntent.MISSION_STATUS:
+        reply = BoatStatusService.format_mission(tel, lang)
 
-    # 8. Gemini AI conversational response (uses phone-supplied X-Gemini-Api-Key or server .env GEMINI_API_KEY)
-    gemini_key = request.headers.get("X-Gemini-Api-Key", "").strip() or os.environ.get("GEMINI_API_KEY", "").strip()
-    if gemini_key:
-        unresolved_count = len(db.list_alerts(resolved=False, limit=50))
-        ctx = (
-            f"Pond: {pond.name} | Mode: {tel.mode.value} | Boat Status: {tel.boat_status.value} | "
-            f"Battery: {tel.battery_percent}% | Speed: {tel.speed_mps} m/s | "
-            f"GPS: {tel.latitude}, {tel.longitude} | Sensors Connected: {tel.sensors_connected} | "
-            f"Temp: {tel.temperature} C | Turbidity: {tel.turbidity} NTU | TDS: {tel.tds} ppm | "
-            f"pH: {tel.ph} | WQI: {tel.wqi_score} ({tel.wqi_class}) | Unresolved Alerts: {unresolved_count}"
-        )
-        ai_reply = await _ask_gemini(req.message, ctx, lang, gemini_key)
-        if ai_reply:
-            return AssistantChatResponse(reply=ai_reply)
+    elif intent == AssistantIntent.COLLECT_SAMPLE:
+        if app_settings.mode == OperatingMode.HARDWARE and (not hw_bridge.connected or not hw_bridge.sensors_connected):
+            reply = {
+                "en": "Physical sample collection is unavailable because ESP32 sensors are disconnected. Switch to Simulation Mode if you want to collect a clearly labeled simulated sample.",
+                "te": "ESP32 సెన్సార్లు డిస్‌కనెక్ట్ అయినందున భౌతిక నమూనా సేకరణ సాధ్యం కాదు. సిమ్యులేషన్ మోడ్‌లో అనుకరణ నమూనా తీసుకోవచ్చు.",
+                "hi": "ESP32 सेंसर डिस्कनेक्ट होने के कारण वास्तविक नमूना संग्रह उपलब्ध नहीं है। सिम्युलेटेड नमूना लेने के लिए सिमुलेशन मोड में स्विच करें।",
+            }[lang]
+        else:
+            saved = await collect_reading(ReadingCreate(pond_id=pond.id), user=user)
+            action_taken = "COLLECT_SAMPLE"
+            refresh_readings = True
+            refresh_alerts = True
+            src = "simulated" if saved.is_simulated else "hardware"
+            reply = {
+                "en": f"Collected {src} sample {saved.id} at {pond.name}: Temp {saved.temperature}°C, Turbidity {saved.turbidity} NTU, TDS {saved.tds} ppm, pH {saved.ph}, WQI {saved.wqi_score} ({saved.wqi_class}).",
+                "te": f"{pond.name} వద్ద {src} నమూనా {saved.id} సేకరించబడింది: ఉష్ణోగ్రత {saved.temperature}°C, మబ్బుదనం {saved.turbidity} NTU, TDS {saved.tds} ppm, pH {saved.ph}, WQI {saved.wqi_score}.",
+                "hi": f"{pond.name} में {src} नमूना {saved.id} एकत्र किया गया: तापमान {saved.temperature}°C, मैलापन {saved.turbidity} NTU, TDS {saved.tds} ppm, pH {saved.ph}, WQI {saved.wqi_score}।",
+            }[lang]
 
-    # Default Help
-    replies = {
-        "en": "I can report water quality & WQI, boat status & battery, active alerts, collect a sample, or control the boat (forward, reverse, left, right, stop, return home, emergency stop).",
-        "te": "నేను నీటి నాణ్యత & WQI, బోట్ స్థితి, హెచ్చరికలు చెప్పగలను, నమూనా సేకరించగలను లేదా బోట్‌ను నడపగలను (forward, stop, return home).",
-        "hi": "मैं जल गुणवत्ता और WQI, बोट स्थिति, अलर्ट बता सकता हूँ, नमूना ले सकता हूँ, या बोट चला सकता हूँ (forward, stop, return home)।",
-    }
-    return AssistantChatResponse(reply=replies[lang])
+    elif intent == AssistantIntent.ACTIVE_ALERTS:
+        data_source = "DATABASE"
+        reply = AlertService.format_alerts(pond, lang)
+
+    elif intent == AssistantIntent.HISTORICAL_DATA:
+        data_source = "HISTORICAL"
+        reply = HistoricalDataService.format_history(pond, metric, lang)
+
+    elif intent == AssistantIntent.BATTERY_STATUS:
+        reply = BoatStatusService.format_battery(tel, lang)
+
+    elif intent == AssistantIntent.BOAT_LOCATION:
+        reply = BoatStatusService.format_location(tel, pond, lang)
+
+    elif intent == AssistantIntent.BOAT_STATUS:
+        reply = BoatStatusService.format_status(tel, pond, lang)
+
+    elif intent == AssistantIntent.WATER_QUALITY_INDEX:
+        reply = WaterQualityService.format_wqi(tel, pond, lang)
+
+    elif intent in (
+        AssistantIntent.TEMPERATURE,
+        AssistantIntent.TURBIDITY,
+        AssistantIntent.TDS,
+        AssistantIntent.PH_LEVEL,
+        AssistantIntent.WATER_QUALITY,
+    ):
+        reply = WaterQualityService.format_metric(intent, tel, pond, lang)
+
+    elif intent == AssistantIntent.GENERAL_HELP:
+        data_source = "SYSTEM"
+        reply = MultilingualService.help_text(lang)
+
+    else:
+        data_source = "SYSTEM"
+        reply = MultilingualService.unknown_text(lang)
+
+    conv.record_turn(req.message, reply, intent.value, metric, lang)
+    return AssistantChatResponse(
+        reply=reply,
+        intent=intent.value,
+        data_source=data_source,
+        action_taken=action_taken,
+        refresh_readings=refresh_readings,
+        refresh_alerts=refresh_alerts,
+    )
 
 
 # ---------------- SETTINGS ----------------

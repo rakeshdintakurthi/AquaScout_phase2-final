@@ -66,6 +66,7 @@ interface PondMap3DProps {
   onRefreshPonds: () => void;
   onRefreshMissions: () => void;
   onStartMission: () => void;
+  onTestAtLocation?: () => Promise<Reading | null>;
   sendWsCommand?: (payload: Record<string, unknown>) => void;
   compact?: boolean;
 }
@@ -164,6 +165,7 @@ export const PondMap3D: React.FC<PondMap3DProps> = ({
   onRefreshPonds,
   onRefreshMissions,
   onStartMission,
+  onTestAtLocation,
   sendWsCommand,
   compact = false,
 }) => {
@@ -1273,6 +1275,18 @@ export const PondMap3D: React.FC<PondMap3DProps> = ({
               <Flame className="h-3 w-3" />
               Heatmap
             </button>
+            {onTestAtLocation && (
+              <button
+                onClick={async () => {
+                  const res = await onTestAtLocation();
+                  if (res) setSelectedReading(res);
+                }}
+                className="flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 font-bold text-white hover:bg-emerald-700"
+                title="Test Temp, TDS, Turbidity, pH & WQI at current boat location"
+              >
+                Test Water
+              </button>
+            )}
             <button
               onClick={() => setShowTrail((v) => !v)}
               className={`rounded-lg px-2 py-1 ${

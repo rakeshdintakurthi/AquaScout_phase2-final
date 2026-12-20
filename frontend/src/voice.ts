@@ -80,6 +80,16 @@ export function playAlertTone(
   }
 }
 
+export function stopSpeaking(): void {
+  if (typeof window !== "undefined" && "speechSynthesis" in window) {
+    try {
+      window.speechSynthesis.cancel();
+    } catch {
+      // ignore
+    }
+  }
+}
+
 export function speakAnnouncement(
   text: string,
   lang: LanguageCode = "en",
@@ -98,4 +108,17 @@ export function speakAnnouncement(
   } catch {
     return false;
   }
+}
+
+export function mapSpeechError(code: string): string {
+  if (code === "not-allowed" || code === "service-not-allowed") {
+    return "Microphone permission denied. Allow microphone access in your browser/app settings.";
+  }
+  if (code === "no-speech") {
+    return "No speech detected. Please speak clearly into the microphone.";
+  }
+  if (code === "audio-capture") {
+    return "No microphone device found.";
+  }
+  return `Voice input error: ${code || "unknown"}`;
 }

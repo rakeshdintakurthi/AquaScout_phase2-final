@@ -223,17 +223,29 @@ export const api = {
     req<SurveyComparison>(
       `/api/reports/compare?session_a=${encodeURIComponent(sessionA)}&session_b=${encodeURIComponent(sessionB)}`
     ),
-  assistantChat: (message: string, lang: string) => {
+  assistantChat: (
+    message: string,
+    lang: string,
+    sessionId = "default",
+    activeModule?: string
+  ) => {
     const geminiKey = getGeminiApiKey();
     return req<{
       reply: string;
+      intent: string;
+      data_source: string;
       action_taken?: string | null;
       refresh_readings: boolean;
       refresh_alerts: boolean;
     }>("/api/assistant/chat", {
       method: "POST",
       headers: geminiKey ? { "X-Gemini-Api-Key": geminiKey } : undefined,
-      body: JSON.stringify({ message, lang }),
+      body: JSON.stringify({
+        message,
+        lang,
+        session_id: sessionId,
+        active_module: activeModule,
+      }),
     });
   },
 

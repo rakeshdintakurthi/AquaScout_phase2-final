@@ -315,10 +315,14 @@ class SimulationScenarioRequest(BaseModel):
 class AssistantChatRequest(BaseModel):
     message: str = Field(min_length=1, max_length=500)
     lang: str = "en"
+    session_id: str = "default"
+    active_module: Optional[str] = None
 
 
 class AssistantChatResponse(BaseModel):
     reply: str
+    intent: str = "GENERAL_HELP"
+    data_source: str = "SYSTEM"
     action_taken: Optional[str] = None
     refresh_readings: bool = False
     refresh_alerts: bool = False

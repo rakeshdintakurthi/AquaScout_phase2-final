@@ -125,7 +125,7 @@ def test_full_end_to_end_survey_pdf_compare_and_low_battery():
         assert simulator.low_battery_rth_triggered is True
 
         # 9. Verify Voice Assistant & Chatbot endpoint
-        chat_wq = client.post("/api/assistant/chat", headers=headers, json={"message": "water quality", "lang": "en"})
+        chat_wq = client.post("/api/assistant/chat", headers=headers, json={"message": "water quality index", "lang": "en"})
         assert chat_wq.status_code == 200
         assert "WQI" in chat_wq.json()["reply"]
 

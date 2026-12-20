@@ -470,6 +470,16 @@ export function App() {
                   onRefreshPonds={refreshPonds}
                   onRefreshMissions={() => refreshMissions(activePond?.id)}
                   onStartMission={handleStartMissionFromMap}
+                  onTestAtLocation={async () => {
+                    if (!activePond) return null;
+                    const saved = await api.collectReading({
+                      pond_id: activePond.id,
+                      latitude: telemetry?.latitude ?? undefined,
+                      longitude: telemetry?.longitude ?? undefined,
+                    });
+                    await refreshReadings();
+                    return saved;
+                  }}
                   sendWsCommand={sendWsCommand}
                 />
               )}
@@ -573,6 +583,7 @@ export function App() {
       {currentUser && (
         <VoiceChatbot
           telemetry={telemetry}
+          activeTab={activeTab}
           ttsEnabled={ttsEnabled}
           onRefreshReadings={refreshReadings}
           onRefreshAlerts={refreshAlerts}
