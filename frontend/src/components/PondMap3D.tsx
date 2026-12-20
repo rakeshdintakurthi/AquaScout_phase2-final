@@ -456,14 +456,47 @@ export const PondMap3D: React.FC<PondMap3DProps> = ({
       (map.getSource("mission-route") as maplibregl.GeoJSONSource).setData(routeData);
     }
 
-    // 4. WQI-Based Pollution Heatmap (Green -> Yellow -> Orange -> Red -> Dark Red)
+    // 4. WQI-Based Pollution Heatmap & Danger Zones (Green -> Yellow -> Orange -> Red -> Dark Red)
+    const activeDangerSource =
+      scoredReadings.length > 0
+        ? scoredReadings.map(({ reading: r }) => ({
+            lng: r.longitude,
+            lat: r.latitude,
+            wqi: computeWqiScore(r),
+            label: r.id,
+          }))
+        : showHeatmap && pond?.boundary && pond.boundary.length >= 3
+        ? (() => {
+            // Deterministic spatial preview zones inside the active river/pond when 0 DB samples exist yet
+            const lats = pond.boundary.map((p) => p.lat);
+            const lngs = pond.boundary.map((p) => p.lng);
+            const minLat = Math.min(...lats);
+            const maxLat = Math.max(...lats);
+            const minLng = Math.min(...lngs);
+            const maxLng = Math.max(...lngs);
+            const pts: Array<{ lng: number; lat: number; wqi: number; label: string }> = [];
+            for (let i = 0; i < 12; i++) {
+              const fx = ((i * 37) % 100) / 100;
+              const fy = ((i * 61 + 17) % 100) / 100;
+              const candLat = minLat + (maxLat - minLat) * (0.18 + 0.64 * fy);
+              const candLng = minLng + (maxLng - minLng) * (0.18 + 0.64 * fx);
+              if (isPointInPolygon(candLat, candLng, pond.boundary)) {
+                const wqi = i % 4 === 0 ? 86 : i % 3 === 0 ? 64 : i % 2 === 0 ? 42 : 22;
+                pts.push({ lng: candLng, lat: candLat, wqi, label: `ZONE-${i + 1}` });
+              }
+            }
+            return pts;
+          })()
+        : [];
+
     const heatFeatures: GeoJSON.Feature[] = showHeatmap
-      ? scoredReadings.map(({ reading: r }) => ({
+      ? activeDangerSource.map((pt) => ({
           type: "Feature",
           properties: {
-            weight: Math.max(0.15, Math.min(1.0, computeWqiScore(r) / 100)),
+            weight: Math.max(0.25, Math.min(1.0, pt.wqi / 100)),
+            wqi: pt.wqi,
           },
-          geometry: { type: "Point", coordinates: [r.longitude, r.latitude] },
+          geometry: { type: "Point", coordinates: [pt.lng, pt.lat] },
         }))
       : [];
 
@@ -471,29 +504,54 @@ export const PondMap3D: React.FC<PondMap3DProps> = ({
     if (!map.getSource("wq-heatmap")) {
       map.addSource("wq-heatmap", { type: "geojson", data: heatData });
       map.addLayer({
+        id: "wq-danger-zones",
+        type: "circle",
+        source: "wq-heatmap",
+        paint: {
+          "circle-radius": 24,
+          "circle-blur": 0.65,
+          "circle-opacity": 0.68,
+          "circle-color": [
+            "interpolate",
+            ["linear"],
+            ["get", "wqi"],
+            0,
+            "#22c55e",
+            30,
+            "#eab308",
+            55,
+            "#f97316",
+            75,
+            "#ef4444",
+            95,
+            "#991b1b",
+          ],
+        },
+      });
+      map.addLayer({
         id: "wq-heatmap-layer",
         type: "heatmap",
         source: "wq-heatmap",
         paint: {
           "heatmap-weight": ["get", "weight"],
-          "heatmap-intensity": 1.6,
-          "heatmap-radius": 44,
-          "heatmap-opacity": 0.82,
+          "heatmap-intensity": 2.2,
+          "heatmap-radius": 52,
+          "heatmap-opacity": 0.85,
           "heatmap-color": [
             "interpolate",
             ["linear"],
             ["heatmap-density"],
             0,
             "rgba(34, 197, 94, 0)",
-            0.2,
+            0.12,
             "#22c55e",
-            0.4,
+            0.3,
             "#eab308",
-            0.6,
+            0.52,
             "#f97316",
-            0.8,
+            0.75,
             "#ef4444",
-            1,
+            0.95,
             "#991b1b",
           ],
         },
@@ -1257,7 +1315,14 @@ export const PondMap3D: React.FC<PondMap3DProps> = ({
 
           <div className="glass-panel flex flex-wrap items-center justify-end gap-1 rounded-xl p-1 text-[11px]">
             <button
-              onClick={() => setFollowBoat((v) => !v)}
+              onClick={() => {
+                const next = !followBoat;
+                setFollowBoat(next);
+                if (next && mapRef.current) {
+                  const st = liveBoatRef.current;
+                  mapRef.current.easeTo({ center: [st.lng, st.lat], duration: 450 });
+                }
+              }}
               className={`flex items-center gap-1 rounded-lg px-2 py-1 font-semibold ${
                 followBoat ? "bg-emerald-100 text-emerald-700" : "text-slate-600 hover:bg-slate-100"
               }`}
@@ -1271,6 +1336,7 @@ export const PondMap3D: React.FC<PondMap3DProps> = ({
               className={`flex items-center gap-1 rounded-lg px-2 py-1 ${
                 showHeatmap ? "bg-red-100 text-red-700 font-semibold" : "text-slate-600 hover:bg-slate-100"
               }`}
+              title="Show WQI danger zones (Yellow / Orange / Red)"
             >
               <Flame className="h-3 w-3" />
               Heatmap
@@ -1288,28 +1354,52 @@ export const PondMap3D: React.FC<PondMap3DProps> = ({
               </button>
             )}
             <button
-              onClick={() => setShowTrail((v) => !v)}
+              onClick={() => {
+                const next = !showTrail;
+                setShowTrail(next);
+                setStatusMsg(next ? "Boat trail overlay ON" : "Boat trail overlay OFF");
+                setTimeout(() => setStatusMsg(null), 2000);
+              }}
               className={`rounded-lg px-2 py-1 ${
-                showTrail ? "bg-sky-100 text-sky-700 font-semibold" : "text-slate-500"
+                showTrail ? "bg-sky-100 text-sky-700 font-semibold" : "text-slate-500 hover:bg-slate-100"
               }`}
+              title="Toggle boat movement trail"
             >
               Trail
             </button>
             <button
-              onClick={() => setShowWaypoints((v) => !v)}
+              onClick={() => {
+                const next = !showWaypoints;
+                setShowWaypoints(next);
+                setStatusMsg(
+                  next
+                    ? waypoints.length > 0
+                      ? `Showing ${waypoints.length} waypoints`
+                      : "Waypoints ON — click inside river/pond to add"
+                    : "Waypoints hidden"
+                );
+                setTimeout(() => setStatusMsg(null), 2500);
+              }}
               className={`rounded-lg px-2 py-1 ${
-                showWaypoints ? "bg-sky-100 text-sky-700 font-semibold" : "text-slate-500"
+                showWaypoints ? "bg-sky-100 text-sky-700 font-semibold" : "text-slate-500 hover:bg-slate-100"
               }`}
+              title="Toggle mission waypoints & route"
             >
-              WPs
+              WPs ({waypoints.length})
             </button>
             <button
-              onClick={() => setShowSensors((v) => !v)}
+              onClick={() => {
+                const next = !showSensors;
+                setShowSensors(next);
+                setStatusMsg(next ? `Showing ${scoredReadings.length} water test markers` : "Test markers hidden");
+                setTimeout(() => setStatusMsg(null), 2000);
+              }}
               className={`rounded-lg px-2 py-1 ${
-                showSensors ? "bg-emerald-100 text-emerald-700 font-semibold" : "text-slate-500"
+                showSensors ? "bg-emerald-100 text-emerald-700 font-semibold" : "text-slate-500 hover:bg-slate-100"
               }`}
+              title="Toggle water-quality test sample markers"
             >
-              Tests
+              Tests ({scoredReadings.length})
             </button>
           </div>
         </div>
@@ -1345,6 +1435,21 @@ export const PondMap3D: React.FC<PondMap3DProps> = ({
             <span className="h-2 w-2 rounded-full bg-red-500" /> Critical
           </span>
         </div>
+
+        {showHeatmap && (
+          <div className="absolute bottom-12 left-3 z-20 flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-white/95 px-2.5 py-1.5 text-[10px] font-semibold text-slate-700 shadow-sm">
+            <span className="font-bold text-red-700">River Danger Heatmap:</span>
+            <span className="inline-flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-full bg-emerald-500" />Normal</span>
+            <span className="inline-flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-full bg-yellow-500" />Mild</span>
+            <span className="inline-flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-full bg-orange-500" />Moderate</span>
+            <span className="inline-flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-full bg-red-600" />Danger / Alert</span>
+            {scoredReadings.length === 0 && (
+              <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[9px] text-amber-800">
+                SIM PREVIEW
+              </span>
+            )}
+          </div>
+        )}
 
         {/* Floating Coordinate & Pond HUD */}
         <div className="glass-panel-subtle absolute bottom-3 left-3 z-20 flex flex-wrap items-center gap-3 rounded-xl px-3 py-1.5 text-[11px] text-slate-700">

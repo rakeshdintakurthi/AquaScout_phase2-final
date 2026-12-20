@@ -98,12 +98,20 @@ export function speakAnnouncement(
   if (!enabled || !text.trim()) return false;
   if (typeof window === "undefined" || !("speechSynthesis" in window)) return false;
   try {
-    window.speechSynthesis.cancel();
+    const synth = window.speechSynthesis;
+    synth.cancel();
     const utter = new SpeechSynthesisUtterance(text);
-    utter.lang = LANG_LOCALE[lang] || "en-IN";
+    const targetLocale = LANG_LOCALE[lang] || "en-IN";
+    utter.lang = targetLocale;
+    const voices = synth.getVoices ? synth.getVoices() : [];
+    const matched =
+      voices.find((v) => v.lang.toLowerCase() === targetLocale.toLowerCase()) ||
+      voices.find((v) => v.lang.toLowerCase().startsWith(lang.toLowerCase()));
+    if (matched) utter.voice = matched;
     utter.rate = 1.0;
     utter.pitch = 1.0;
-    window.speechSynthesis.speak(utter);
+    synth.speak(utter);
+    if (synth.paused) synth.resume();
     return true;
   } catch {
     return false;
@@ -113,6 +121,9 @@ export function speakAnnouncement(
 export function mapSpeechError(code: string): string {
   if (code === "not-allowed" || code === "service-not-allowed") {
     return "Microphone permission denied. Allow microphone access in your browser/app settings.";
+  }
+  if (code === "network") {
+    return "Browser speech-to-text service unreachable (network). Please type your message below.";
   }
   if (code === "no-speech") {
     return "No speech detected. Please speak clearly into the microphone.";

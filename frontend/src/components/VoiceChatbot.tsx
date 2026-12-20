@@ -1,4 +1,4 @@
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Bot, Mic, MicOff, Send, Square, Volume2, X } from "lucide-react";
 import { api } from "../api";
 import { useI18n } from "../i18n";
@@ -53,6 +53,7 @@ export const VoiceChatbot: React.FC<VoiceChatbotProps> = ({
   const [busy, setBusy] = useState(false);
   const [voiceError, setVoiceError] = useState<string | null>(null);
   const sessionIdRef = useRef<string>(`chat-${Date.now()}`);
+  const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const [messages, setMessages] = useState<ChatMsg[]>([
     {
       id: "welcome",
@@ -64,6 +65,10 @@ export const VoiceChatbot: React.FC<VoiceChatbotProps> = ({
   ]);
 
   const recRef = useRef<{ stop: () => void } | null>(null);
+
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [messages, busy, open]);
 
   const sendMessage = async (rawText: string) => {
     const trimmed = rawText.trim();
@@ -115,7 +120,9 @@ export const VoiceChatbot: React.FC<VoiceChatbotProps> = ({
         lang: string;
         interimResults: boolean;
         maxAlternatives: number;
-        onresult: (e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void;
+        onresult: (e: {
+          results: ArrayLike<{ isFinal?: boolean; 0: { transcript: string } }>;
+        }) => void;
         onerror: (e: { error?: string }) => void;
         onend: () => void;
         start: () => void;
@@ -125,7 +132,9 @@ export const VoiceChatbot: React.FC<VoiceChatbotProps> = ({
         lang: string;
         interimResults: boolean;
         maxAlternatives: number;
-        onresult: (e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void;
+        onresult: (e: {
+          results: ArrayLike<{ isFinal?: boolean; 0: { transcript: string } }>;
+        }) => void;
         onerror: (e: { error?: string }) => void;
         onend: () => void;
         start: () => void;
@@ -142,11 +151,16 @@ export const VoiceChatbot: React.FC<VoiceChatbotProps> = ({
     try {
       const recognition = new Rec();
       recognition.lang = SPEECH_LANG[lang] || "en-IN";
-      recognition.interimResults = false;
+      recognition.interimResults = true;
       recognition.maxAlternatives = 1;
       recognition.onresult = (event) => {
-        const transcript = event.results?.[0]?.[0]?.transcript || "";
-        if (transcript) {
+        const lastIdx = event.results.length - 1;
+        const result = event.results[lastIdx];
+        const transcript = result?.[0]?.transcript || "";
+        if (!transcript) return;
+        setInput(transcript);
+        if (result.isFinal) {
+          setListening(false);
           sendMessage(transcript);
         }
       };
@@ -263,6 +277,7 @@ export const VoiceChatbot: React.FC<VoiceChatbotProps> = ({
                 </div>
               </div>
             )}
+            <div ref={messagesEndRef} />
           </div>
 
           <div className="flex gap-1.5 overflow-x-auto border-t border-slate-100 bg-white px-2.5 py-1.5">

@@ -93,6 +93,7 @@ export function App() {
   const [alerts, setAlerts] = useState<AlertItem[]>([]);
   const [alertsOpen, setAlertsOpen] = useState(false);
   const [alertFilter, setAlertFilter] = useState<"ALL" | "CRITICAL" | "WARNING">("ALL");
+  const [activeBannerAlert, setActiveBannerAlert] = useState<AlertItem | null>(null);
   const seenAlertIdsRef = useRef<Set<string> | null>(null);
   const [onboardingOpen, setOnboardingOpen] = useState<boolean>(
     () => localStorage.getItem("aquascout_onboarded") !== "1"
@@ -117,6 +118,7 @@ export function App() {
         );
         list.forEach((a) => seenAlertIdsRef.current!.add(a.id));
         if (newestUnresolved) {
+          setActiveBannerAlert(newestUnresolved);
           playAlertTone(newestUnresolved.severity, ttsEnabled);
           const msg = newestUnresolved.messages?.[lang] || newestUnresolved.description;
           speakAnnouncement(msg, lang, ttsEnabled);
@@ -304,6 +306,46 @@ export function App() {
         onToggleMode={handleToggleMode}
       />
 
+      {activeBannerAlert && (
+        <div
+          role="alert"
+          className="fixed right-4 top-16 z-50 w-96 max-w-[calc(100vw-2rem)] rounded-xl border-2 border-red-300 bg-red-600 p-3.5 text-white shadow-2xl"
+        >
+          <div className="flex items-start justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Bell className="h-4 w-4 shrink-0 animate-bounce" />
+              <span className="text-xs font-extrabold uppercase tracking-wide">
+                {activeBannerAlert.severity} ALERT • {activeBannerAlert.alert_type}
+              </span>
+            </div>
+            <button
+              onClick={() => setActiveBannerAlert(null)}
+              aria-label="Dismiss alert"
+              className="rounded p-0.5 text-red-100 hover:bg-red-700 hover:text-white"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+          <p className="mt-1.5 text-xs font-medium leading-snug text-white">
+            {activeBannerAlert.messages?.[lang] || activeBannerAlert.description}
+          </p>
+          <div className="mt-2.5 flex items-center justify-between text-[11px]">
+            <span className="font-mono text-red-100">
+              {activeBannerAlert.sample_id || activeBannerAlert.id}
+            </span>
+            <button
+              onClick={() => {
+                setActiveBannerAlert(null);
+                setAlertsOpen(true);
+              }}
+              className="rounded-md bg-white px-2.5 py-1 font-bold text-red-700 hover:bg-red-50"
+            >
+              View Alerts
+            </button>
+          </div>
+        </div>
+      )}
+
       {alertsOpen && (
         <div className="fixed inset-0 z-50 flex justify-end bg-slate-900/40 backdrop-blur-xs">
           <div className="flex h-full w-full max-w-md flex-col bg-white shadow-2xl">
@@ -317,6 +359,7 @@ export function App() {
                   onClick={() => {
                     const top = alerts.find((a) => !a.resolved) || alerts[0];
                     const sev = top?.severity || "WARNING";
+                    if (top) setActiveBannerAlert(top);
                     playAlertTone(sev, true);
                     if (top) {
                       speakAnnouncement(top.messages?.[lang] || top.description, lang, true);
