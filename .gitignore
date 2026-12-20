@@ -13,8 +13,9 @@ frontend/android/app/build/
 frontend/android/capacitor-cordova-android-plugins/build/
 *.aab
 
-# Keep root AquaScout.apk, ignore other generated APKs in build folders
-!AquaScout.apk
+# Ignore all APK and PDF artifacts
+*.apk
+*.pdf
 
 # Local environment & machine-specific files
 .env
