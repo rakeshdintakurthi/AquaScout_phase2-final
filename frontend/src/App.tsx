@@ -691,6 +691,9 @@ export function App() {
       {currentUser && (
         <VoiceChatbot
           telemetry={telemetry}
+          activePond={activePond}
+          readings={readings}
+          alerts={alerts}
           activeTab={activeTab}
           ttsEnabled={ttsEnabled}
           onRefreshReadings={refreshReadings}

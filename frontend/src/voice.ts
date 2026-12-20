@@ -106,7 +106,10 @@ export function speakAnnouncement(
     const voices = synth.getVoices ? synth.getVoices() : [];
     const matched =
       voices.find((v) => v.lang.toLowerCase() === targetLocale.toLowerCase()) ||
-      voices.find((v) => v.lang.toLowerCase().startsWith(lang.toLowerCase()));
+      voices.find((v) => v.lang.toLowerCase().startsWith(lang.toLowerCase())) ||
+      (lang === "te"
+        ? voices.find((v) => v.name.toLowerCase().includes("telugu"))
+        : undefined);
     if (matched) utter.voice = matched;
     utter.rate = 1.0;
     utter.pitch = 1.0;

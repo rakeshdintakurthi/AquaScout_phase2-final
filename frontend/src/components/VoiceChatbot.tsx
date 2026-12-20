@@ -1,12 +1,16 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Bot, Mic, MicOff, Send, Square, Volume2, X } from "lucide-react";
 import { api } from "../api";
-import { useI18n } from "../i18n";
+import { useI18n, type LanguageCode } from "../i18n";
+import { buildLocalAssistantReply } from "../localAssistant";
 import { mapSpeechError, speakAnnouncement, stopSpeaking } from "../voice";
-import type { NavTab, TelemetryPayload } from "../types";
+import type { AlertItem, NavTab, Pond, Reading, TelemetryPayload } from "../types";
 
 interface VoiceChatbotProps {
   telemetry: TelemetryPayload | null;
+  activePond: Pond | null;
+  readings: Reading[];
+  alerts: AlertItem[];
   activeTab: NavTab;
   ttsEnabled: boolean;
   onRefreshReadings: () => void;
@@ -41,12 +45,16 @@ const MODULE_SUGGESTIONS: Record<NavTab, string[]> = {
 
 export const VoiceChatbot: React.FC<VoiceChatbotProps> = ({
   telemetry,
+  activePond,
+  readings,
+  alerts,
   activeTab,
   ttsEnabled,
   onRefreshReadings,
   onRefreshAlerts,
 }) => {
   const { lang } = useI18n();
+  const [assistantLang, setAssistantLang] = useState<LanguageCode>("te");
   const [open, setOpen] = useState(false);
   const [input, setInput] = useState("");
   const [listening, setListening] = useState(false);
@@ -58,7 +66,7 @@ export const VoiceChatbot: React.FC<VoiceChatbotProps> = ({
     {
       id: "welcome",
       sender: "bot",
-      text: "AquaScout AI Assistant ready. Ask about WQI, temperature, turbidity, TDS, pH, battery, GPS location, alerts, history, or give boat commands.",
+      text: "AquaScout AI అసిస్టెంట్ సిద్ధంగా ఉంది. WQI, ఉష్ణోగ్రత, మబ్బుదనం, TDS, pH, బ్యాటరీ, GPS స్థానం, హెచ్చరికలు లేదా బోట్ ఆదేశాలు అడగండి.",
       intent: "GENERAL_HELP",
       dataSource: "SYSTEM",
     },
@@ -78,8 +86,9 @@ export const VoiceChatbot: React.FC<VoiceChatbotProps> = ({
     setMessages((prev) => [...prev, { id: `u-${Date.now()}`, sender: "user", text: trimmed }]);
     setBusy(true);
 
+    const activeLang: LanguageCode = assistantLang || lang;
     try {
-      const res = await api.assistantChat(trimmed, lang, sessionIdRef.current, activeTab);
+      const res = await api.assistantChat(trimmed, activeLang, sessionIdRef.current, activeTab);
       setMessages((prev) => [
         ...prev,
         {
@@ -90,18 +99,29 @@ export const VoiceChatbot: React.FC<VoiceChatbotProps> = ({
           dataSource: res.data_source,
         },
       ]);
-      speakAnnouncement(res.reply, lang, ttsEnabled);
+      speakAnnouncement(res.reply, activeLang, ttsEnabled);
       if (res.refresh_readings) onRefreshReadings();
       if (res.refresh_alerts) onRefreshAlerts();
     } catch {
-      const fallback = telemetry
-        ? `Offline mode — Boat: ${telemetry.boat_status}, Battery: ${telemetry.battery_percent}%, Temp: ${telemetry.temperature ?? "--"}°C, Turbidity: ${telemetry.turbidity ?? "--"} NTU, TDS: ${telemetry.tds ?? "--"} ppm, pH: ${telemetry.ph ?? "--"}.`
-        : "Unable to reach AquaScout backend right now.";
+      const localRes = buildLocalAssistantReply(
+        trimmed,
+        activeLang,
+        telemetry,
+        activePond,
+        readings,
+        alerts
+      );
       setMessages((prev) => [
         ...prev,
-        { id: `b-${Date.now()}`, sender: "bot", text: fallback, isError: true, dataSource: "OFFLINE" },
+        {
+          id: `b-${Date.now()}`,
+          sender: "bot",
+          text: localRes.reply,
+          intent: localRes.intent,
+          dataSource: localRes.dataSource,
+        },
       ]);
-      speakAnnouncement(fallback, lang, ttsEnabled);
+      speakAnnouncement(localRes.reply, activeLang, ttsEnabled);
     } finally {
       setBusy(false);
     }
@@ -150,7 +170,8 @@ export const VoiceChatbot: React.FC<VoiceChatbotProps> = ({
 
     try {
       const recognition = new Rec();
-      recognition.lang = SPEECH_LANG[lang] || "en-IN";
+      const activeLang: LanguageCode = assistantLang || lang;
+      recognition.lang = SPEECH_LANG[activeLang] || "te-IN";
       recognition.interimResults = true;
       recognition.maxAlternatives = 1;
       recognition.onresult = (event) => {
@@ -205,11 +226,21 @@ export const VoiceChatbot: React.FC<VoiceChatbotProps> = ({
               <div>
                 <div className="text-xs font-bold">AquaScout AI Assistant</div>
                 <div className="text-[10px] text-sky-100">
-                  {listening ? "Listening..." : `Context-Aware (${lang.toUpperCase()})`}
+                  {listening ? "Listening..." : `Voice: ${assistantLang.toUpperCase()}`}
                 </div>
               </div>
             </div>
             <div className="flex items-center gap-1">
+              <select
+                value={assistantLang}
+                onChange={(e) => setAssistantLang(e.target.value as LanguageCode)}
+                aria-label="Assistant voice language"
+                className="rounded bg-sky-700 px-1.5 py-0.5 text-[10px] font-bold text-white focus:outline-none"
+              >
+                <option value="te">తెలుగు (TE)</option>
+                <option value="en">EN</option>
+                <option value="hi">हिन्दी (HI)</option>
+              </select>
               <button
                 onClick={stopSpeaking}
                 title="Stop speaking"
@@ -261,10 +292,10 @@ export const VoiceChatbot: React.FC<VoiceChatbotProps> = ({
                   <div>{m.text}</div>
                   {m.sender === "bot" && (
                     <button
-                      onClick={() => speakAnnouncement(m.text, lang, true)}
+                      onClick={() => speakAnnouncement(m.text, assistantLang || lang, true)}
                       className="mt-1 inline-flex items-center gap-1 text-[10px] font-semibold text-sky-600 hover:underline"
                     >
-                      <Volume2 className="h-3 w-3" /> Speak
+                      <Volume2 className="h-3 w-3" /> Speak ({assistantLang.toUpperCase()})
                     </button>
                   )}
                 </div>
